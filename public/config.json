@@ -1,7 +1,6 @@
 {
-  "_hinweis": "Von der IT einmalig auszufüllen. Leer lassen = Demo-Modus (Daten nur lokal im Browser).",
-  "clientId": "",
-  "tenantId": "",
-  "excelLink": "",
+  "_hinweis": "Datenquelle: Supabase (Online-Datenbank). Der 'supabaseKey' ist der öffentliche Publishable Key – niemals den Secret/service_role Key eintragen!",
+  "supabaseUrl": "https://xhjtphtmivraonssktnm.supabase.co",
+  "supabaseKey": "sb_publishable_oLAUmqQBkmg2E53rEt-9iA_ghl4LntF",
   "kiModell": "claude-opus-5-5"
 }

@@ -1,11 +1,13 @@
 // Implantat-Inventar – Oberfläche (läuft komplett im Browser, Daten in Excel/Office 365)
 import { ExcelStore, DemoStore, ampel } from "./store.js";
+import { SupabaseStore } from "./supabase-store.js";
 import { ladeBild, leseAlleCodes, zaehleKisten, kiZaehlen, zusammenfuehren } from "./scan.js";
 
 const $app = document.getElementById("app");
 const FARBE = { "grün": "gruen", gelb: "gelb", rot: "rot" };
 const TEXT = { "grün": "ok", gelb: "knapp", rot: "fehlt" };
 let timer = null;
+let neuZeichnen = null; // aktuelle Ansicht neu zeichnen (Live-Aktualisierung)
 let CFG = {};
 let store;
 
@@ -59,9 +61,11 @@ const routes = [
   [/^\/foto$/, viewFoto, "foto"],
   [/^\/protokoll$/, viewProtokoll, "protokoll"],
   [/^\/einstellungen$/, viewEinstellungen, "einstellungen"],
+  [/^\/stammdaten$/, viewStammdaten, "stammdaten"],
 ];
 async function route() {
   clearInterval(timer);
+  neuZeichnen = null;
   const { path, q } = params();
   document.body.classList.toggle("kiosk", q.get("kiosk") === "1");
   for (const [re, fn, nav] of routes) {
@@ -75,7 +79,10 @@ async function route() {
   location.hash = "#/";
 }
 window.addEventListener("hashchange", route);
-const autoRefresh = (fn, sek) => (timer = setInterval(() => !document.hidden && fn().catch(() => {}), sek * 1000));
+const autoRefresh = (fn, sek) => {
+  neuZeichnen = () => fn().catch(() => {});
+  timer = setInterval(() => !document.hidden && fn().catch(() => {}), sek * 1000);
+};
 
 // ------------------------------------------------------------------ Übersicht
 async function viewUebersicht() {
@@ -84,8 +91,8 @@ async function viewUebersicht() {
     const schraenke = schraenkeAus(artikel);
     const ges = zaehle(artikel);
     $app.innerHTML = `
-      <h1>Übersicht ${pills(ges)}</h1>
-      ${artikel.length ? "" : `<div class="card">Noch keine Artikel. Bitte in der Excel-Datei im Blatt „Artikel“ anlegen – oder per Foto-Erfassung neue Artikel aufnehmen.</div>`}
+      <h1>Übersicht ${pills(ges)} <button class="ghost" id="export" style="margin-left:auto">Bestellliste (CSV)</button></h1>
+      ${artikel.length ? "" : `<div class="card">Noch keine Artikel. Unter <a href="#/stammdaten">Stammdaten</a> anlegen bzw. eine Liste importieren – oder per Foto-Erfassung aufnehmen.</div>`}
       <div class="grid">${schraenke.map((s) => {
         const liste = artikel.filter((a) => (a.Schrank || "(ohne Schrank)") === s);
         const z = zaehle(liste);
@@ -100,6 +107,9 @@ async function viewUebersicht() {
           <tr><td><span class="dot ${FARBE[a.Status]}"></span></td><td>${esc(a.Schrank)}</td><td>${esc(a.Hersteller)} ${esc(artName(a))}</td>
           <td>${esc(a.REF)}</td><td>${a.Ist} / ${a.Soll}</td><td><b>${Math.max(0, a.Soll - a.Ist)}</b></td></tr>`).join("")}
       </table></div>` : ""}`;
+    document.getElementById("export").onclick = () => csvHerunterladen("bestellliste.csv",
+      [["Schrank", "Kategorie", "Hersteller", "Bezeichnung", "Größe", "REF", "GTIN", "Soll", "Ist", "Fehlend", "Status"],
+       ...artikel.filter((a) => a.Ist < a.Soll).map((a) => [a.Schrank, a.Kategorie, a.Hersteller, a.Bezeichnung, a["Größe"], a.REF, a.GTIN, a.Soll, a.Ist, a.Soll - a.Ist, a.Status])]);
   };
   await render();
   autoRefresh(render, 60);
@@ -361,6 +371,7 @@ async function viewEinstellungen() {
       <h2 style="margin-top:0">Datenquelle</h2>
       <p>${esc(store.name)}${store.dateiname ? ` – <b>${esc(store.dateiname)}</b>` : ""}${store.konto ? ` · angemeldet als ${esc(store.konto)}` : ""}</p>
       ${store instanceof DemoStore ? `<button class="ghost" id="demoReset">Demo-Daten zurücksetzen</button>` : ""}
+      ${store.logout ? `<button class="ghost" id="logout">Abmelden</button>` : ""}
     </div>
     <div class="card" style="margin-top:14px">
       <h2 style="margin-top:0">Dieses Gerät</h2>
@@ -382,6 +393,7 @@ async function viewEinstellungen() {
     benutzerAnzeigen();
     toast("Gespeichert");
   };
+  document.getElementById("logout")?.addEventListener("click", async () => { if (await dialog("Dieses Gerät abmelden?", { ok: "Abmelden" })) { await store.logout(); location.reload(); } });
   document.getElementById("demoReset")?.addEventListener("click", async () => { if (await dialog("Demo-Daten zurücksetzen?", { ok: "Zurücksetzen" })) { store.zuruecksetzen(); location.reload(); } });
 }
 
@@ -397,14 +409,152 @@ document.getElementById("benutzerBtn").onclick = async () => {
 (async () => {
   benutzerAnzeigen();
   try { CFG = await (await fetch("config.json", { cache: "no-store" })).json(); } catch { CFG = {}; }
-  const demo = !CFG.clientId || !CFG.excelLink || new URLSearchParams(location.search).has("demo");
-  store = demo ? new DemoStore(benutzer) : new ExcelStore(CFG, benutzer);
-  if (demo) document.getElementById("banner").innerHTML = `<div class="banner">Demo-Modus – Daten nur auf diesem Gerät. Für Excel/Office 365 config.json ausfüllen (siehe Anleitung).</div>`;
-  try { await store.init(); } catch (e) {
-    $app.innerHTML = `<div class="alert rot">Verbindung zur Excel-Datei fehlgeschlagen: ${esc(e.message)}</div><button onclick="location.reload()">Erneut versuchen</button>`;
+  const demo = new URLSearchParams(location.search).has("demo");
+  if (!demo && CFG.supabaseUrl && CFG.supabaseKey) store = new SupabaseStore(CFG, benutzer);
+  else if (!demo && CFG.clientId && CFG.excelLink) store = new ExcelStore(CFG, benutzer);
+  else {
+    store = new DemoStore(benutzer);
+    document.getElementById("banner").innerHTML = `<div class="banner">Demo-Modus – Daten nur auf diesem Gerät.</div>`;
+  }
+  document.querySelector('[data-nav="stammdaten"]').hidden = !store.kannStammdaten;
+  let ok;
+  try { ok = await store.init(); } catch (e) {
+    $app.innerHTML = `<div class="alert rot">Verbindung zur Datenquelle fehlgeschlagen: ${esc(e.message)}</div><button onclick="location.reload()">Erneut versuchen</button>`;
     return;
   }
+  if (ok === false) return viewLogin();
+  store.live?.(() => neuZeichnen?.());
   route();
 })();
+
+// ------------------------------------------------------------------ Anmeldung (Online-Datenbank)
+function viewLogin() {
+  document.querySelector("nav").hidden = true;
+  $app.innerHTML = `
+    <form class="card" id="login" style="max-width:440px;margin:40px auto">
+      <h1 style="margin-top:0">Anmelden</h1>
+      <div class="form" style="grid-template-columns:1fr">
+        <div><label for="email">E-Mail</label><input id="email" type="email" autocomplete="username" autocapitalize="off" required></div>
+        <div><label for="pw">Passwort</label><input id="pw" type="password" autocomplete="current-password" required></div>
+      </div>
+      <div id="loginFehler"></div>
+      <button class="big" style="width:100%;margin-top:16px">Anmelden</button>
+      <p class="muted small">Das Gerät bleibt angemeldet, bis es unter Einstellungen abgemeldet wird. Zugänge vergibt die verantwortliche Person im Supabase-Dashboard.</p>
+    </form>`;
+  document.getElementById("login").onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector("button");
+    btn.disabled = true;
+    try {
+      await store.login(document.getElementById("email").value, document.getElementById("pw").value);
+      document.querySelector("nav").hidden = false;
+      store.live?.(() => neuZeichnen?.());
+      route();
+    } catch (err) {
+      document.getElementById("loginFehler").innerHTML = `<div class="alert rot">${esc(err.message)}</div>`;
+      btn.disabled = false;
+    }
+  };
+}
+
+// ------------------------------------------------------------------ CSV
+function csvHerunterladen(name, zeilen) {
+  const zelle = (v) => { const t = String(v ?? ""); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const text = "\ufeff" + zeilen.map((z) => z.map(zelle).join(";")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+function csvLesen(text) {
+  text = text.replace(/^\ufeff/, "");
+  const trenner = (text.split("\n")[0].match(/;/g) || []).length >= (text.split("\n")[0].match(/,/g) || []).length ? ";" : ",";
+  const zeilen = [];
+  let z = [""], inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQ) { if (c === '"' && text[i + 1] === '"') { z[z.length - 1] += '"'; i++; } else if (c === '"') inQ = false; else z[z.length - 1] += c; }
+    else if (c === '"') inQ = true;
+    else if (c === trenner) z.push("");
+    else if (c === "\n") { zeilen.push(z); z = [""]; }
+    else if (c !== "\r") z[z.length - 1] += c;
+  }
+  if (z.some((x) => x.trim())) zeilen.push(z);
+  const kopf = zeilen.shift().map((k) => k.trim().toLowerCase());
+  const feld = { schrank: "Schrank", kategorie: "Kategorie", hersteller: "Hersteller", bezeichnung: "Bezeichnung", artikel: "Bezeichnung", "größe": "Größe", groesse: "Größe", ref: "REF", artikelnummer: "REF", gtin: "GTIN", soll: "Soll", mindest: "Mindest", mindestbestand: "Mindest", ist: "Ist", bestand: "Ist" };
+  return zeilen.filter((r) => r.some((x) => x.trim())).map((r) => Object.fromEntries(kopf.map((k, i) => [feld[k], (r[i] ?? "").trim()]).filter(([k]) => k)));
+}
+
+// ------------------------------------------------------------------ Stammdaten (Artikel, Soll, Schränke)
+async function viewStammdaten(_m, q) {
+  const alle = await store.artikel();
+  const schraenke = schraenkeAus(alle);
+  const filter = q.get("schrank") ?? (schraenke[0] || "");
+  const liste = filter === "*" ? alle : alle.filter((a) => a.Schrank === filter);
+  const F = [["Schrank", 150], ["Kategorie", 170], ["Hersteller", 120], ["Bezeichnung", 180], ["Größe", 110], ["REF", 110], ["GTIN", 150], ["Soll", 70], ["Mindest", 80]];
+  const zelle = (a, [f, w]) => `<td><input data-f="${f}" value="${esc(a[f])}" style="width:${w}px" ${f === "Soll" || f === "Mindest" ? 'type="number" min="0" inputmode="numeric"' : ""}></td>`;
+  $app.innerHTML = `
+    <h1>Stammdaten</h1>
+    <div class="row" style="margin-bottom:12px">
+      <select id="sFilter" style="max-width:300px">${schraenke.map((s) => `<option ${s === filter ? "selected" : ""}>${esc(s)}</option>`).join("")}<option value="*" ${filter === "*" ? "selected" : ""}>Alle Schränke</option></select>
+      <button class="ghost" id="exp">Liste exportieren (CSV)</button>
+      <label class="btn ghost" for="imp">Liste importieren (CSV)</label><input type="file" id="imp" accept=".csv,text/csv" hidden>
+    </div>
+    <p class="muted small">Soll = Zielmenge im Schrank · Mindest = darunter wird die Ampel rot. Änderungen werden beim Verlassen eines Feldes gespeichert.
+      Import: CSV aus Excel mit Spalten Schrank; Kategorie; Hersteller; Bezeichnung; Größe; REF; GTIN; Soll; Mindest (optional „Ist“ als Anfangsbestand).</p>
+    <div class="tablewrap"><table>
+      <tr><th></th>${F.map(([f]) => `<th>${f}</th>`).join("")}<th>Ist</th><th></th></tr>
+      ${liste.map((a) => `<tr data-id="${esc(a.ID)}"><td><span class="dot ${FARBE[a.Status]}"></span></td>${F.map((f) => zelle(a, f)).join("")}<td class="zahl">${a.Ist}</td>
+        <td><button class="ghost" data-weg title="Artikel ausblenden">✕</button></td></tr>`).join("")}
+      <tr id="neu"><td></td>${F.map(([f, w]) => `<td><input data-f="${f}" style="width:${w}px" placeholder="${f}" value="${f === "Schrank" && filter !== "*" ? esc(filter) : f === "Mindest" ? 1 : ""}" ${f === "Soll" || f === "Mindest" ? 'type="number" min="0"' : ""}></td>`).join("")}
+        <td></td><td><button id="add">Anlegen</button></td></tr>
+    </table></div>`;
+  const neu = (s) => (location.hash = "#/stammdaten?schrank=" + encodeURIComponent(s));
+  document.getElementById("sFilter").onchange = (e) => neu(e.target.value);
+  $app.querySelectorAll("tr[data-id] input").forEach((inp) => (inp.onchange = async () => {
+    try { await store.artikelAendern(inp.closest("tr").dataset.id, { [inp.dataset.f]: inp.value }); toast("Gespeichert"); }
+    catch (e) { toast(e.message, true); }
+  }));
+  $app.querySelectorAll("[data-weg]").forEach((b) => (b.onclick = async () => {
+    const id = b.closest("tr").dataset.id, a = alle.find((x) => x.ID === id);
+    if (!(await dialog(`„${a.Bezeichnung} ${a["Größe"]}“ ausblenden?\nDie Buchungshistorie bleibt erhalten.`, { ok: "Ausblenden" }))) return;
+    try { await store.artikelEntfernen(id); viewStammdaten(_m, q); } catch (e) { toast(e.message, true); }
+  }));
+  document.getElementById("add").onclick = async () => {
+    const w = Object.fromEntries([...document.querySelectorAll("#neu [data-f]")].map((i) => [i.dataset.f, i.value.trim()]));
+    if (!w.Schrank || !w.Bezeichnung) return toast("Schrank und Bezeichnung angeben", true);
+    try { await store.neuerArtikel(w); toast("Artikel angelegt"); if (filter === w.Schrank) viewStammdaten(_m, q); else neu(w.Schrank); }
+    catch (e) { toast(e.message, true); }
+  };
+  document.getElementById("exp").onclick = () => csvHerunterladen("artikel.csv",
+    [F.map(([f]) => f).concat(["Ist", "Status"]), ...alle.map((a) => F.map(([f]) => a[f]).concat([a.Ist, a.Status]))]);
+  document.getElementById("imp").onchange = async (e) => {
+    const datei = e.target.files[0];
+    e.target.value = "";
+    if (!datei) return;
+    try {
+      const rows = csvLesen(await datei.text()).filter((r) => r.Bezeichnung && r.Schrank);
+      if (!rows.length) throw new Error("Keine gültigen Zeilen gefunden (Spalten Schrank und Bezeichnung nötig)");
+      const mitIst = rows.filter((r) => +r.Ist > 0).length;
+      if (!(await dialog(`${rows.length} Artikel importieren?${mitIst ? `\n${mitIst} davon mit Anfangsbestand (Ist).` : ""}`, { ok: "Importieren" }))) return;
+      const vorher = new Set(alle.map((a) => a.ID));
+      await store.artikelImport(rows);
+      if (mitIst) {
+        const jetzt = (await store.artikel()).filter((a) => !vorher.has(a.ID));
+        const buch = [];
+        for (const r of rows.filter((r) => +r.Ist > 0)) {
+          const a = jetzt.find((x) => x.Schrank === r.Schrank && x.Bezeichnung === r.Bezeichnung && (x["Größe"] || "") === (r["Größe"] || "") && (x.REF || "") === (r.REF || ""));
+          if (a) buch.push({ ArtikelID: a.ID, Menge: +r.Ist, Art: "Inventur", Info: "Anfangsbestand (Import)" });
+        }
+        await store.buchen(buch);
+      }
+      toast(`${rows.length} Artikel importiert`);
+      viewStammdaten(_m, q);
+    } catch (err) { toast(err.message, true); }
+  };
+}
 
 export { ampel };

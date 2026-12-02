@@ -234,6 +234,24 @@ export class DemoStore {
     return ID;
   }
 
+  get kannStammdaten() { return true; }
+
+  async artikelAendern(id, felder) {
+    const art = this._l("artikel", []);
+    const x = art.find((y) => y.ID === id);
+    if (x) { Object.assign(x, felder); this._s("artikel", art); }
+  }
+
+  async artikelEntfernen(id) {
+    this._s("artikel", this._l("artikel", []).filter((y) => y.ID !== id));
+  }
+
+  async artikelImport(liste) {
+    const art = this._l("artikel", []);
+    liste.forEach((a) => art.push({ ...a, Ist: undefined, ID: neueId() }));
+    this._s("artikel", art);
+  }
+
   async gtinLernen(artikel, gtin) {
     const art = this._l("artikel", []);
     const x = art.find((y) => y.ID === artikel.ID);
