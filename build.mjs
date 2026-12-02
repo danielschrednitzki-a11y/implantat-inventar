@@ -25,6 +25,15 @@ await esbuild.build({
   logLevel: "info",
 });
 
+// Variante für die Online-Vorschau (claude.ai-Artefakt): nur Seiteninhalt, ohne html/head-Gerüst
+{
+  const html = await readFile(`${out}/index.html`, "utf8");
+  const titel = html.match(/<title>.*?<\/title>/s)[0];
+  const body = html.match(/<body>(.*)<\/body>/s)[1];
+  (await import("node:fs")).writeFileSync(`${out}/vorschau.html`,
+    `${titel}\n<meta name="claude:viewport-fit-sides" content="cover">\n<link rel="stylesheet" href="style.css">\n${body.trim()}\n`);
+}
+
 if (process.argv.includes("--serve")) {
   const typ = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".wasm": "application/wasm", ".map": "application/json", ".xlsx": "application/octet-stream" };
   http.createServer(async (req, res) => {

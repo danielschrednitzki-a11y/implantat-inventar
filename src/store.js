@@ -188,10 +188,11 @@ export class ExcelStore {
 
 // ------------------------------------------------------------------ Demo (lokal im Browser)
 export class DemoStore {
-  constructor(benutzer) { this.benutzer = benutzer; }
+  constructor(benutzer) { this.benutzer = benutzer; this.mem = {}; }
   get name() { return "Demo (nur dieses Gerät)"; }
-  _l(k, d) { try { return JSON.parse(localStorage.getItem("demo_" + k)) ?? d; } catch { return d; } }
-  _s(k, v) { try { localStorage.setItem("demo_" + k, JSON.stringify(v)); } catch {} }
+  // localStorage, falls verfügbar – sonst nur im Arbeitsspeicher (z. B. privates Surfen)
+  _l(k, d) { try { const v = localStorage.getItem("demo_" + k); if (v !== null) return JSON.parse(v); } catch {} return this.mem[k] ?? d; }
+  _s(k, v) { this.mem[k] = v; try { localStorage.setItem("demo_" + k, JSON.stringify(v)); } catch {} }
 
   async init() {
     this.konto = "Demo";
@@ -241,5 +242,5 @@ export class DemoStore {
 
   async buchungen(limit = 300) { return this._l("buchungen", []).slice(-limit).reverse(); }
 
-  zuruecksetzen() { ["artikel", "buchungen"].forEach((k) => localStorage.removeItem("demo_" + k)); }
+  zuruecksetzen() { this.mem = {}; try { ["artikel", "buchungen"].forEach((k) => localStorage.removeItem("demo_" + k)); } catch {} }
 }

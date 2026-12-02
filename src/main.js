@@ -25,6 +25,24 @@ function toast(msg, err = false) {
   clearTimeout(t._h);
   t._h = setTimeout(() => (t.className = ""), err ? 5000 : 2500);
 }
+// Eigene Dialoge statt confirm()/prompt() (funktionieren auch in eingebetteten/gesperrten Browsern)
+function dialog(text, { eingabe = null, ok = "OK", abbrechen = "Abbrechen" } = {}) {
+  return new Promise((resolve) => {
+    const d = document.createElement("div");
+    d.className = "dlg";
+    d.innerHTML = `<form class="card dlg-box"><div class="dlg-text">${esc(text).replace(/\n/g, "<br>")}</div>
+      ${eingabe !== null ? `<input id="dlgInput" value="${esc(eingabe)}" autocomplete="off">` : ""}
+      <div class="row" style="justify-content:flex-end;margin-top:14px">
+        <button type="button" class="ghost" data-x>${esc(abbrechen)}</button><button type="submit">${esc(ok)}</button></div></form>`;
+    const zu = (wert) => { d.remove(); resolve(wert); };
+    d.querySelector("form").onsubmit = (e) => { e.preventDefault(); zu(eingabe !== null ? d.querySelector("input").value.trim() : true); };
+    d.querySelector("[data-x]").onclick = () => zu(eingabe !== null ? null : false);
+    d.onclick = (e) => { if (e.target === d) zu(eingabe !== null ? null : false); };
+    document.body.appendChild(d);
+    (d.querySelector("input") || d.querySelector("[type=submit]")).focus();
+  });
+}
+
 function params() {
   const [path, qs] = (location.hash.slice(1) || "/").split("?");
   return { path, q: new URLSearchParams(qs || "") };
@@ -127,7 +145,7 @@ async function viewSchrank(m, q) {
     $app.querySelectorAll("[data-delta]").forEach((b) => (b.onclick = async () => {
       const a = liste.find((x) => x.ID === b.dataset.id);
       const d = +b.dataset.delta;
-      if (!confirm(`${d > 0 ? "1 × einbuchen" : "1 × entnehmen"}:\n${a.Hersteller} ${artName(a)}?`)) return;
+      if (!(await dialog(`${d > 0 ? "1 Stück einbuchen" : "1 Stück entnehmen"}:\n${a.Hersteller} ${artName(a)}`, { ok: d > 0 ? "Einbuchen" : "Entnehmen" }))) return;
       b.disabled = true;
       try {
         await store.buchen([{ ArtikelID: a.ID, Menge: d, Art: d > 0 ? "Eingang" : "Entnahme", Info: "manuell am Schrank" }]);
@@ -165,14 +183,15 @@ async function viewFoto(_m, q) {
       <input type="file" id="foto" accept="image/*" capture="environment">
       <label class="ghost btn" for="fotoAlbum" style="min-height:40px">aus Fotos wählen</label>
       <input type="file" id="fotoAlbum" accept="image/*">
+      ${store instanceof DemoStore ? `<button class="ghost" id="beispiel" style="min-height:40px">Mit Beispielfoto testen (7 Kisten)</button>` : ""}
       <span class="muted small">${kiKey() ? "Barcode + KI-Zählung aktiv" : "Nur Barcode-Erkennung (KI unter Einstellungen aktivierbar)"}</span>
     </div>
     <div id="ergebnis"></div>`;
 
   const $schrank = document.getElementById("schrank");
-  $schrank.onchange = () => {
+  $schrank.onchange = async () => {
     if ($schrank.value === "__neu") {
-      const n = prompt("Name des neuen Schranks:");
+      const n = await dialog("Name des neuen Schranks:", { eingabe: "" });
       if (n?.trim()) { $schrank.insertAdjacentHTML("afterbegin", `<option selected>${esc(n.trim())}</option>`); }
       else $schrank.value = schrank;
     }
@@ -207,6 +226,10 @@ async function viewFoto(_m, q) {
     const inp = document.getElementById(id);
     inp.onchange = () => { verarbeite(inp.files[0]); inp.value = ""; };
   }
+  document.getElementById("beispiel")?.addEventListener("click", async () => {
+    status("Beispielfoto wird geladen …");
+    try { verarbeite(await (await fetch("beispiel-kisten.jpg")).blob()); } catch (e) { toast(e.message, true); }
+  });
 
   function zeigeErgebnis(canvas, funde, zeilen, ki, kiFehler) {
     // Vorschau mit Markierung der gelesenen Codes
@@ -359,15 +382,15 @@ async function viewEinstellungen() {
     benutzerAnzeigen();
     toast("Gespeichert");
   };
-  document.getElementById("demoReset")?.addEventListener("click", () => { if (confirm("Demo-Daten zurücksetzen?")) { store.zuruecksetzen(); location.reload(); } });
+  document.getElementById("demoReset")?.addEventListener("click", async () => { if (await dialog("Demo-Daten zurücksetzen?", { ok: "Zurücksetzen" })) { store.zuruecksetzen(); location.reload(); } });
 }
 
 // ------------------------------------------------------------------ Start
 function benutzerAnzeigen() {
   document.getElementById("benutzerBtn").textContent = "👤 " + (benutzer() || "Name eingeben");
 }
-document.getElementById("benutzerBtn").onclick = () => {
-  const n = prompt("Ihr Name / Kürzel (für das Protokoll):", benutzer());
+document.getElementById("benutzerBtn").onclick = async () => {
+  const n = await dialog("Ihr Name / Kürzel (für das Protokoll):", { eingabe: benutzer(), ok: "Speichern" });
   if (n !== null) { ls.set("benutzer", n.trim()); benutzerAnzeigen(); }
 };
 
