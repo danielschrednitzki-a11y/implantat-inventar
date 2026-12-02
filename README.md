@@ -1,8 +1,9 @@
 # Implantat-Inventar
 
 Soll/Ist-Ampel für Implantatschränke – im Browser auf dem iPad am Schrank, in jedem Saal und Büro.
-**Kein eigener Server:** Die Daten liegen in **einer Excel-Datei in Office 365** (SharePoint/OneDrive).
-Wareneingang per **Foto mehrerer Kisten** (Beschriftung nach oben).
+
+**App:** https://danielschrednitzki-a11y.github.io/implantat-inventar/
+**Daten:** Online-Datenbank Supabase (Rechenzentrum Frankfurt) – kein eigener Server, keine Patientendaten.
 
 | Ampel | Bedeutung |
 |---|---|
@@ -10,34 +11,25 @@ Wareneingang per **Foto mehrerer Kisten** (Beschriftung nach oben).
 | 🟡 gelb | knapp: unter Soll, aber ≥ Mindestbestand |
 | 🔴 rot | fehlt: unter Mindestbestand bzw. 0 |
 
-## So funktioniert es
+## Bedienung
+- **Übersicht:** alle Schränke mit Ampel, Nachbestellliste (CSV-Export für Excel)
+- **Schrank:** große Soll/Ist-Kacheln, **+ / −** für einzelne Stücke, Kiosk-Modus für das iPad am Schrank
+- **Foto-Erfassung:** mehrere Kisten (Beschriftung nach oben) fotografieren → Barcodes werden erkannt
+  und gezählt → prüfen → buchen. Modi **Eingang**, **Entnahme**, **Inventur**
+- **Stammdaten:** Artikel, Schrank, Soll und Mindestbestand pflegen; CSV-Import aus Excel
+  (Spalten `Schrank; Kategorie; Hersteller; Bezeichnung; Größe; REF; GTIN; Soll; Mindest; Ist`)
+- **Protokoll:** jede Buchung mit Zeit und Benutzer; Buchungen sind nicht löschbar (Korrektur = neue Buchung)
+- Alle Geräte aktualisieren sich **live**, sobald irgendwo gebucht wird.
 
-```
-iPad am Schrank ─┐                              ┌─ Excel-Datei in SharePoint/OneDrive
-PC im OP-Saal   ─┼─ Browser ─ App (statische ──►│   Blatt "Artikel"   (Soll, Mindest, Ist, Ampel)
-PC im Büro      ─┘            Webseite)         │   Blatt "Buchungen" (jede Zu-/Abbuchung)
-                              Microsoft-Anmeldung└─ auch direkt in Excel lesbar & pflegbar
-```
+## Verwaltung (Supabase-Dashboard)
+- **Benutzer anlegen:** Authentication → Users → Add user (Auto Confirm). Selbst-Registrierung ist gesperrt.
+- **Schrank-iPads:** gemeinsames Konto, das Gerät bleibt angemeldet. Kiosk-Links unter *Einstellungen* in der App.
+- **Datensicherung:** Export unter *Stammdaten* bzw. *Übersicht* als CSV; Tabellen auch im Table Editor einsehbar.
+- Datenbank-Schema: `supabase/schema.sql`. Niemals den *Secret/service_role key* in die App eintragen.
 
-- Die App ist eine **reine Webseite** (HTML/JS). Sie speichert nichts selbst, sondern liest und
-  schreibt die Excel-Datei über die offizielle Microsoft-365-Schnittstelle mit der Anmeldung des Benutzers.
-- **Ist-Bestand = Summe der Buchungen** (Excel-Formel). Die App hängt nur Zeilen an – mehrere iPads
-  gleichzeitig sind dadurch unkritisch, und jede Änderung ist nachvollziehbar.
-- **Soll/Mindestbestand, Artikel, Schränke** werden bequem **direkt in Excel** gepflegt.
-  Die Ampel ist in Excel zusätzlich als Farbmarkierung sichtbar.
-
-### Foto-Erfassung mehrerer Kisten
-1. Kisten nebeneinander legen, Beschriftung nach oben, von oben ohne Spiegelung fotografieren.
-2. **Barcodes** (UDI-DataMatrix/GS1/HIBC) werden **lokal im Browser** gelesen – jede Kiste ein Code,
-   gruppiert nach Artikel (GTIN). Trägt eine Kiste mehrere Codes, wird sie nur einmal gezählt.
-3. **Optional KI** (Claude): zählt die Kisten zusätzlich anhand der Beschriftung und ordnet sie den
-   Artikeln zu – fängt Kisten mit unlesbarem Code auf und füllt bei neuen Artikeln Name/Größe vor.
-4. Ergebnisliste prüfen, Mengen ggf. korrigieren → **Einbuchen**.
-
-Modi: **Eingang** (+), **Entnahme** (−), **Inventur** (gezählte Menge ersetzt den Ist-Bestand).
-Unbekannte Artikel werden beim ersten Mal angelegt bzw. einem vorhandenen Artikel zugeordnet –
-die GTIN wird gespeichert, ab dann erfolgt die Erkennung automatisch.
-Zusätzlich gibt es an jeder Kachel **+ / −** für einzelne Stücke.
+## Veröffentlichung
+Jede Änderung auf `main` wird per GitHub Actions automatisch gebaut und auf GitHub Pages veröffentlicht
+(`.github/workflows/pages.yml`). Einstellungen der App: `public/config.json`.
 
 ## Ausprobieren (Demo-Modus)
 
@@ -49,7 +41,9 @@ npm run dev        # http://localhost:8080
 npm test
 ```
 
-## Einrichtung mit Office 365 (einmalig, mit der IT)
+## Alternative: Excel in Office 365 (nur mit IT-Freigabe)
+
+Statt Supabase kann die App auch eine Excel-Datei in SharePoint nutzen (`supabaseUrl` in `config.json` leeren).
 
 ### 1. Excel-Datei ablegen
 `vorlage/Implantat-Inventar.xlsx` in eine SharePoint-Bibliothek (z. B. Team „OP-Pflege“) hochladen.
