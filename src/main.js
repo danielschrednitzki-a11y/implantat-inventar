@@ -1,0 +1,387 @@
+// Implantat-Inventar – Oberfläche (läuft komplett im Browser, Daten in Excel/Office 365)
+import { ExcelStore, DemoStore, ampel } from "./store.js";
+import { ladeBild, leseAlleCodes, zaehleKisten, kiZaehlen, zusammenfuehren } from "./scan.js";
+
+const $app = document.getElementById("app");
+const FARBE = { "grün": "gruen", gelb: "gelb", rot: "rot" };
+const TEXT = { "grün": "ok", gelb: "knapp", rot: "fehlt" };
+let timer = null;
+let CFG = {};
+let store;
+
+// ------------------------------------------------------------------ Helfer
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ls = {
+  get(k, d = "") { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+const benutzer = () => ls.get("benutzer");
+const kiKey = () => ls.get("ki_key");
+
+function toast(msg, err = false) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.className = "show" + (err ? " err" : "");
+  clearTimeout(t._h);
+  t._h = setTimeout(() => (t.className = ""), err ? 5000 : 2500);
+}
+function params() {
+  const [path, qs] = (location.hash.slice(1) || "/").split("?");
+  return { path, q: new URLSearchParams(qs || "") };
+}
+const schraenkeAus = (artikel) => [...new Set(artikel.map((a) => a.Schrank || "(ohne Schrank)"))];
+const zaehle = (liste) => ({ rot: liste.filter((a) => a.Status === "rot").length, gelb: liste.filter((a) => a.Status === "gelb").length, gruen: liste.filter((a) => a.Status === "grün").length });
+const pills = (z) => `<span class="pill rot">${z.rot}</span><span class="pill gelb">${z.gelb}</span><span class="pill gruen">${z.gruen}</span>`;
+const artName = (a) => `${a.Bezeichnung} ${a["Größe"] || ""}`.trim();
+
+// ------------------------------------------------------------------ Router
+const routes = [
+  [/^\/$/, viewUebersicht, "uebersicht"],
+  [/^\/schrank\/(.+)$/, viewSchrank, "uebersicht"],
+  [/^\/foto$/, viewFoto, "foto"],
+  [/^\/protokoll$/, viewProtokoll, "protokoll"],
+  [/^\/einstellungen$/, viewEinstellungen, "einstellungen"],
+];
+async function route() {
+  clearInterval(timer);
+  const { path, q } = params();
+  document.body.classList.toggle("kiosk", q.get("kiosk") === "1");
+  for (const [re, fn, nav] of routes) {
+    const m = path.match(re);
+    if (!m) continue;
+    window.scrollTo(0, 0);
+    document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === nav));
+    try { await fn(m, q); } catch (e) { console.error(e); $app.innerHTML = `<div class="alert rot">Fehler: ${esc(e.message)}</div><button onclick="location.reload()">Neu laden</button>`; }
+    return;
+  }
+  location.hash = "#/";
+}
+window.addEventListener("hashchange", route);
+const autoRefresh = (fn, sek) => (timer = setInterval(() => !document.hidden && fn().catch(() => {}), sek * 1000));
+
+// ------------------------------------------------------------------ Übersicht
+async function viewUebersicht() {
+  const render = async () => {
+    const artikel = await store.artikel();
+    const schraenke = schraenkeAus(artikel);
+    const ges = zaehle(artikel);
+    $app.innerHTML = `
+      <h1>Übersicht ${pills(ges)}</h1>
+      ${artikel.length ? "" : `<div class="card">Noch keine Artikel. Bitte in der Excel-Datei im Blatt „Artikel“ anlegen – oder per Foto-Erfassung neue Artikel aufnehmen.</div>`}
+      <div class="grid">${schraenke.map((s) => {
+        const liste = artikel.filter((a) => (a.Schrank || "(ohne Schrank)") === s);
+        const z = zaehle(liste);
+        const fehlend = liste.reduce((n, a) => n + Math.max(0, a.Soll - a.Ist), 0);
+        return `<a class="card schrank ${z.rot ? "rot" : z.gelb ? "gelb" : "gruen"}" href="#/schrank/${encodeURIComponent(s)}">
+          <h3>${esc(s)}</h3><div class="muted small">${liste.length} Positionen · ${fehlend} Stück fehlen zum Soll</div>
+          <div class="zaehler">${pills(z)}</div></a>`;
+      }).join("")}</div>
+      ${ges.rot + ges.gelb ? `<h2>Nachbestellen</h2><div class="tablewrap"><table>
+        <tr><th></th><th>Schrank</th><th>Artikel</th><th>REF</th><th>Ist / Soll</th><th>Fehlend</th></tr>
+        ${artikel.filter((a) => a.Status !== "grün").sort((a, b) => (a.Status === "rot" ? -1 : 1) - (b.Status === "rot" ? -1 : 1)).map((a) => `
+          <tr><td><span class="dot ${FARBE[a.Status]}"></span></td><td>${esc(a.Schrank)}</td><td>${esc(a.Hersteller)} ${esc(artName(a))}</td>
+          <td>${esc(a.REF)}</td><td>${a.Ist} / ${a.Soll}</td><td><b>${Math.max(0, a.Soll - a.Ist)}</b></td></tr>`).join("")}
+      </table></div>` : ""}`;
+  };
+  await render();
+  autoRefresh(render, 60);
+}
+
+// ------------------------------------------------------------------ Schrank (Soll/Ist-Kacheln)
+async function viewSchrank(m, q) {
+  const name = decodeURIComponent(m[1]);
+  const kiosk = q.get("kiosk") === "1";
+  const zurueck = encodeURIComponent(location.hash);
+  const render = async () => {
+    const liste = (await store.artikel()).filter((a) => (a.Schrank || "(ohne Schrank)") === name);
+    const filter = ls.get("filter_" + name, "alle");
+    const sicht = filter === "alle" ? liste : liste.filter((a) => a.Status !== "grün");
+    const gruppen = {};
+    sicht.forEach((a) => (gruppen[a.Kategorie || a.Bezeichnung] ||= []).push(a));
+    $app.innerHTML = `
+      <h1>${kiosk ? "" : `<a href="#/" class="btn ghost">‹</a>`} ${esc(name)} ${pills(zaehle(liste))}</h1>
+      <div class="row" style="margin-bottom:12px">
+        <a class="btn" href="#/foto?modus=eingang&schrank=${encodeURIComponent(name)}&zurueck=${zurueck}${kiosk ? "&kiosk=1" : ""}">📷 Eingang</a>
+        <a class="btn" href="#/foto?modus=entnahme&schrank=${encodeURIComponent(name)}&zurueck=${zurueck}${kiosk ? "&kiosk=1" : ""}">📷 Entnahme</a>
+        <a class="btn ghost" href="#/foto?modus=inventur&schrank=${encodeURIComponent(name)}&zurueck=${zurueck}${kiosk ? "&kiosk=1" : ""}">Inventur</a>
+        <select id="filter" style="width:auto">
+          <option value="alle" ${filter === "alle" ? "selected" : ""}>Alle anzeigen</option>
+          <option value="probleme" ${filter !== "alle" ? "selected" : ""}>Nur fehlend / knapp</option>
+        </select>
+        ${kiosk ? "" : `<a class="btn ghost" href="#/schrank/${encodeURIComponent(name)}?kiosk=1">Kiosk-Modus</a>`}
+        <span class="muted small" style="margin-left:auto">Stand ${new Date().toLocaleTimeString("de-DE")}</span>
+      </div>
+      <div class="legende"><span class="l-rot">fehlt (unter Mindestbestand)</span><span class="l-gelb">knapp (unter Soll)</span><span class="l-gruen">Soll erfüllt</span></div>
+      ${Object.entries(gruppen).map(([g, l]) => `<h2>${esc(g)}</h2><div class="tiles">${l.map((a) => `
+        <div class="tile ${FARBE[a.Status]}">
+          <div class="hersteller">${esc(a.Hersteller)}${a.REF ? " · REF " + esc(a.REF) : ""}</div>
+          ${a.Kategorie ? `<div class="name">${esc(a.Bezeichnung)}</div>` : ""}
+          <div class="groesse">${esc(a["Größe"] || (a.Kategorie ? "" : a.Bezeichnung))}</div>
+          <div class="zahlen"><span class="ist">${a.Ist}</span><span class="soll">/ ${a.Soll}</span><span class="muted small">${TEXT[a.Status]}</span></div>
+          <div class="aktion">
+            <button class="ghost" data-delta="-1" data-id="${esc(a.ID)}" ${a.Ist > 0 ? "" : "disabled"} title="1 entnehmen">−</button>
+            <button class="ghost" data-delta="1" data-id="${esc(a.ID)}" title="1 einbuchen">+</button>
+          </div>
+        </div>`).join("")}</div>`).join("") || `<div class="card muted">${filter !== "alle" ? "Alles aufgefüllt 👍" : "Keine Artikel in diesem Schrank."}</div>`}`;
+    document.getElementById("filter").onchange = (e) => { ls.set("filter_" + name, e.target.value); render(); };
+    $app.querySelectorAll("[data-delta]").forEach((b) => (b.onclick = async () => {
+      const a = liste.find((x) => x.ID === b.dataset.id);
+      const d = +b.dataset.delta;
+      if (!confirm(`${d > 0 ? "1 × einbuchen" : "1 × entnehmen"}:\n${a.Hersteller} ${artName(a)}?`)) return;
+      b.disabled = true;
+      try {
+        await store.buchen([{ ArtikelID: a.ID, Menge: d, Art: d > 0 ? "Eingang" : "Entnahme", Info: "manuell am Schrank" }]);
+        toast(d > 0 ? "Eingang gebucht" : "Entnahme gebucht");
+        await render();
+      } catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
+  };
+  await render();
+  autoRefresh(render, 30);
+}
+
+// ------------------------------------------------------------------ Foto-Erfassung (mehrere Kisten)
+async function viewFoto(_m, q) {
+  const modus = q.get("modus") || "eingang";
+  const zurueck = q.get("zurueck");
+  const artikel = await store.artikel();
+  const schraenke = schraenkeAus(artikel);
+  const schrank = q.get("schrank") || ls.get("letzter_schrank") || schraenke[0] || "";
+  const link = (mo) => { const p = new URLSearchParams(q); p.set("modus", mo); return "#/foto?" + p; };
+  const TITEL = { eingang: "Wareneingang", entnahme: "Entnahme", inventur: "Inventur" };
+
+  $app.innerHTML = `
+    <h1>${zurueck ? `<a class="btn ghost" href="${esc(zurueck)}">‹</a>` : ""} ${TITEL[modus]}</h1>
+    <div class="row" style="margin-bottom:14px">
+      <div class="modus">${["eingang", "entnahme", "inventur"].map((mo) => `<a href="${link(mo)}" class="${mo === modus ? "active" : ""}">${TITEL[mo]}</a>`).join("")}</div>
+      <select id="schrank" style="max-width:320px">${schraenke.map((s) => `<option ${s === schrank ? "selected" : ""}>${esc(s)}</option>`).join("")}<option value="__neu">➕ Neuer Schrank …</option></select>
+    </div>
+    <div class="card kamera">
+      <div style="font-size:44px">📷</div>
+      <div><b>${modus === "inventur" ? "Fach/Schrank fotografieren" : "Kisten fotografieren"}</b><br>
+        <span class="muted small">Kisten nebeneinander legen, <b>Beschriftung nach oben</b>, Barcodes sichtbar, möglichst von oben ohne Spiegelung.
+        ${modus === "inventur" ? "<br>Inventur: Die gezählte Menge ersetzt den Ist-Bestand der erkannten Artikel." : ""}</span></div>
+      <label class="btn big" for="foto">Foto aufnehmen</label>
+      <input type="file" id="foto" accept="image/*" capture="environment">
+      <label class="ghost btn" for="fotoAlbum" style="min-height:40px">aus Fotos wählen</label>
+      <input type="file" id="fotoAlbum" accept="image/*">
+      <span class="muted small">${kiKey() ? "Barcode + KI-Zählung aktiv" : "Nur Barcode-Erkennung (KI unter Einstellungen aktivierbar)"}</span>
+    </div>
+    <div id="ergebnis"></div>`;
+
+  const $schrank = document.getElementById("schrank");
+  $schrank.onchange = () => {
+    if ($schrank.value === "__neu") {
+      const n = prompt("Name des neuen Schranks:");
+      if (n?.trim()) { $schrank.insertAdjacentHTML("afterbegin", `<option selected>${esc(n.trim())}</option>`); }
+      else $schrank.value = schrank;
+    }
+    ls.set("letzter_schrank", $schrank.value);
+  };
+  const erg = document.getElementById("ergebnis");
+  const status = (t) => (erg.innerHTML = `<div class="card row" style="margin-top:14px"><div class="spinner"></div> ${esc(t)}</div>`);
+
+  const verarbeite = async (datei) => {
+    if (!datei) return;
+    try {
+      status("Bild wird geladen …");
+      const canvas = await ladeBild(datei);
+      const funde = await leseAlleCodes(canvas, status);
+      const kisten = zaehleKisten(funde);
+      const sKat = artikel.filter((a) => a.Schrank === $schrank.value);
+      // Katalog: Artikel des gewählten Schranks zuerst (gleiche GTIN kann in mehreren Schränken liegen)
+      const katalog = [...sKat, ...artikel.filter((a) => a.Schrank !== $schrank.value)];
+      let ki = null, kiFehler = "";
+      if (kiKey()) {
+        status(`${kisten.reduce((n, k) => n + k.anzahl, 0)} Barcodes gefunden – KI zählt die Kisten …`);
+        try { ki = await kiZaehlen(canvas, katalog, kiKey(), CFG.kiModell); } catch (e) { kiFehler = e.message; }
+      }
+      const zeilen = zusammenfuehren(kisten, ki, katalog);
+      zeigeErgebnis(canvas, funde, zeilen, ki, kiFehler);
+    } catch (e) {
+      console.error(e);
+      erg.innerHTML = `<div class="alert rot">Fehler bei der Erkennung: ${esc(e.message)}</div>`;
+    }
+  };
+  for (const id of ["foto", "fotoAlbum"]) {
+    const inp = document.getElementById(id);
+    inp.onchange = () => { verarbeite(inp.files[0]); inp.value = ""; };
+  }
+
+  function zeigeErgebnis(canvas, funde, zeilen, ki, kiFehler) {
+    // Vorschau mit Markierung der gelesenen Codes
+    const pv = document.createElement("canvas");
+    const f = Math.min(1, 1200 / Math.max(canvas.width, canvas.height));
+    pv.width = canvas.width * f; pv.height = canvas.height * f;
+    const g = pv.getContext("2d");
+    g.drawImage(canvas, 0, 0, pv.width, pv.height);
+    g.lineWidth = 4;
+    for (const z of funde) {
+      g.strokeStyle = "#1e9e4a";
+      g.beginPath(); g.arc(z.x * f, z.y * f, Math.max(14, z.r * f * 1.2), 0, 7); g.stroke();
+    }
+    const summeB = zeilen.reduce((n, z) => n + z.barcode, 0);
+    const optionen = (sel) => `<option value="">➕ als neuen Artikel anlegen</option>` +
+      artikel.map((a) => `<option value="${esc(a.ID)}" ${sel === a.ID ? "selected" : ""}>${esc(a.Schrank)} · ${esc(a.Hersteller)} ${esc(artName(a))}${a.REF ? " (REF " + esc(a.REF) + ")" : ""}</option>`).join("");
+
+    erg.innerHTML = `
+      <div class="card" style="margin-top:14px">
+        <div class="row" style="align-items:flex-start;gap:18px">
+          <div class="bildwrap" id="pv"></div>
+          <div>
+            <div><span class="quelle">${summeB} Barcodes gelesen</span>
+              ${ki ? `<span class="quelle">KI: ${ki.kisten_gesamt} Kisten erkannt</span>` : ""}</div>
+            ${ki?.hinweis ? `<div class="muted small" style="margin-top:6px">${esc(ki.hinweis)}</div>` : ""}
+            ${kiFehler ? `<div class="alert gelb small">KI nicht verfügbar: ${esc(kiFehler)}</div>` : ""}
+            ${ki && ki.kisten_gesamt !== summeB ? `<div class="alert gelb small">Barcode-Zahl und KI-Zählung weichen ab – bitte Mengen prüfen.</div>` : ""}
+            ${!zeilen.length ? `<div class="alert rot">Nichts erkannt. Näher heran, ohne Spiegelung, Barcodes scharf fotografieren.</div>` : ""}
+          </div>
+        </div>
+        ${zeilen.length ? `
+        <h2>Bitte prüfen</h2>
+        <div class="tablewrap erg"><table>
+          <tr><th>Artikel</th><th>Barcode</th>${ki ? "<th>KI</th>" : ""}<th>${modus === "inventur" ? "Gezählt" : "Menge"}</th>${modus === "inventur" ? "<th>Ist bisher</th>" : ""}</tr>
+          ${zeilen.map((z, i) => `
+            <tr data-i="${i}">
+              <td style="min-width:320px">
+                <select class="art">${optionen(z.artikel?.ID)}</select>
+                ${z.artikel && z.artikel.Schrank !== $schrank.value ? `<div class="alert gelb small">Artikel ist dem Schrank „${esc(z.artikel.Schrank)}“ zugeordnet.</div>` : ""}
+                <div class="neu form" style="margin-top:8px;${z.artikel ? "display:none" : ""}">
+                  <div><label>Bezeichnung *</label><input data-f="Bezeichnung" value="${esc(z.neu?.Bezeichnung)}"></div>
+                  <div><label>Größe</label><input data-f="Größe" value="${esc(z.neu?.["Größe"])}"></div>
+                  <div><label>Hersteller</label><input data-f="Hersteller" value="${esc(z.neu?.Hersteller)}"></div>
+                  <div><label>REF</label><input data-f="REF" value="${esc(z.neu?.REF)}"></div>
+                  <div><label>Kategorie</label><input data-f="Kategorie" placeholder="Gruppe im Schrank"></div>
+                  <div><label>Soll</label><input data-f="Soll" type="number" min="0" value="${Math.max(1, z.menge)}"></div>
+                  ${z.gtin ? `<div class="small muted">GTIN ${esc(z.gtin)} wird gespeichert – beim nächsten Foto automatisch erkannt.</div>` : ""}
+                </div>
+                ${z.sicherheit && z.sicherheit !== "hoch" ? `<span class="badge neu">KI-Sicherheit ${esc(z.sicherheit)}</span>` : ""}
+              </td>
+              <td class="zahl">${z.barcode}</td>${ki ? `<td class="zahl">${z.ki ?? "–"}</td>` : ""}
+              <td><input class="menge" type="number" min="0" inputmode="numeric" value="${z.menge}"></td>
+              ${modus === "inventur" ? `<td class="zahl">${z.artikel ? z.artikel.Ist : "–"}</td>` : ""}
+            </tr>`).join("")}
+        </table></div>
+        <div class="row" style="margin-top:16px">
+          <button class="big" id="buchen">✓ ${modus === "eingang" ? "Einbuchen" : modus === "entnahme" ? "Entnahme buchen" : "Inventur übernehmen"}</button>
+          <button class="ghost" id="verwerfen">Verwerfen</button>
+        </div>` : ""}
+      </div>`;
+    document.getElementById("pv").appendChild(pv);
+    erg.querySelectorAll("tr[data-i]").forEach((tr) => {
+      const sel = tr.querySelector(".art");
+      sel.onchange = () => (tr.querySelector(".neu").style.display = sel.value ? "none" : "");
+    });
+    document.getElementById("verwerfen")?.addEventListener("click", () => (erg.innerHTML = ""));
+    document.getElementById("buchen")?.addEventListener("click", async (ev) => {
+      ev.target.disabled = true;
+      try {
+        // Erst alles prüfen, dann schreiben (keine halb angelegten Artikel)
+        for (const tr of erg.querySelectorAll("tr[data-i]")) {
+          const menge = +tr.querySelector(".menge").value || 0;
+          if (!tr.querySelector(".art").value && menge && !tr.querySelector('.neu [data-f="Bezeichnung"]').value.trim()) {
+            tr.querySelector('.neu [data-f="Bezeichnung"]').focus();
+            throw new Error("Bei neuen Artikeln fehlt die Bezeichnung");
+          }
+        }
+        const buchungen = [];
+        const ziel = $schrank.value;
+        let aktuell = null;
+        for (const tr of erg.querySelectorAll("tr[data-i]")) {
+          const z = zeilen[+tr.dataset.i];
+          const menge = +tr.querySelector(".menge").value || 0;
+          let id = tr.querySelector(".art").value;
+          if (!id) {
+            if (!menge) continue;
+            const w = Object.fromEntries([...tr.querySelectorAll(".neu [data-f]")].map((i) => [i.dataset.f, i.value.trim()]));
+            id = await store.neuerArtikel({ ...w, Schrank: ziel, GTIN: z.gtin || "", Soll: +w.Soll || 0, Mindest: 1 });
+          } else if (z.gtin) {
+            const a = artikel.find((x) => x.ID === id);
+            if (a && !a.GTIN) await store.gtinLernen(a, z.gtin); // Zuordnung merken
+          }
+          if (modus === "inventur") {
+            aktuell ||= await store.artikel();
+            const ist = aktuell.find((x) => x.ID === id)?.Ist || 0;
+            if (menge !== ist) buchungen.push({ ArtikelID: id, Menge: menge - ist, Art: "Inventur", Info: `gezählt ${menge} (vorher ${ist}) per Foto` });
+          } else if (menge) {
+            buchungen.push({ ArtikelID: id, Menge: modus === "eingang" ? menge : -menge, Art: modus === "eingang" ? "Eingang" : "Entnahme", Info: "per Foto" });
+          }
+        }
+        await store.buchen(buchungen);
+        ls.set("letzter_schrank", ziel);
+        toast(`${buchungen.length} Position(en) gebucht`);
+        if (zurueck) location.hash = zurueck; else erg.innerHTML = `<div class="alert gruen">Gebucht ✓ – nächstes Foto möglich.</div>`;
+      } catch (e) { toast(e.message, true); ev.target.disabled = false; }
+    });
+  }
+}
+
+// ------------------------------------------------------------------ Protokoll
+async function viewProtokoll() {
+  const [buch, artikel] = await Promise.all([store.buchungen(300), store.artikel()]);
+  const art = Object.fromEntries(artikel.map((a) => [a.ID, a]));
+  $app.innerHTML = `<h1>Protokoll <span class="muted small">(letzte 300 Buchungen)</span></h1><div class="tablewrap"><table>
+    <tr><th>Zeit</th><th>Art</th><th>Menge</th><th>Artikel</th><th>Schrank</th><th>Benutzer</th><th>Info</th></tr>
+    ${buch.map((b) => { const a = art[b.ArtikelID]; return `<tr><td>${esc(b.Zeitpunkt)}</td><td>${esc(b.Art)}</td>
+      <td><b>${b.Menge > 0 ? "+" : ""}${esc(b.Menge)}</b></td><td>${a ? esc(a.Hersteller + " " + artName(a)) : esc(b.ArtikelID)}</td>
+      <td>${esc(a?.Schrank)}</td><td>${esc(b.Benutzer)}</td><td class="small">${esc(b.Info)}</td></tr>`; }).join("")}
+  </table></div>`;
+}
+
+// ------------------------------------------------------------------ Einstellungen
+async function viewEinstellungen() {
+  const artikel = await store.artikel();
+  const basis = location.origin + location.pathname;
+  $app.innerHTML = `
+    <h1>Einstellungen</h1>
+    <div class="card">
+      <h2 style="margin-top:0">Datenquelle</h2>
+      <p>${esc(store.name)}${store.dateiname ? ` – <b>${esc(store.dateiname)}</b>` : ""}${store.konto ? ` · angemeldet als ${esc(store.konto)}` : ""}</p>
+      ${store instanceof DemoStore ? `<button class="ghost" id="demoReset">Demo-Daten zurücksetzen</button>` : ""}
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2 style="margin-top:0">Dieses Gerät</h2>
+      <div class="form">
+        <div><label>Name / Kürzel (Protokoll)</label><input id="name" value="${esc(benutzer())}"></div>
+        <div><label>KI-Schlüssel (Anthropic API-Key, optional)</label><input id="key" type="password" value="${esc(kiKey())}" placeholder="sk-ant-…" autocomplete="off"></div>
+      </div>
+      <p class="muted small">Der KI-Schlüssel wird nur auf diesem Gerät gespeichert. Mit KI werden Fotos der Etiketten an Anthropic übertragen – nur nach Freigabe durch IT/Datenschutz verwenden. Ohne Schlüssel arbeitet die Erkennung rein lokal über die Barcodes.</p>
+      <button id="speichern">Speichern</button>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2 style="margin-top:0">Links für fest montierte iPads (Kiosk)</h2>
+      <div class="tablewrap"><table>${schraenkeAus(artikel).map((s) => `<tr><td>${esc(s)}</td><td class="small"><code>${esc(basis)}#/schrank/${encodeURIComponent(s)}?kiosk=1</code></td></tr>`).join("")}</table></div>
+      <p class="muted small">Link in Safari öffnen → Teilen → „Zum Home-Bildschirm“. Optional „Geführter Zugriff“ aktivieren.</p>
+    </div>`;
+  document.getElementById("speichern").onclick = () => {
+    ls.set("benutzer", document.getElementById("name").value.trim());
+    ls.set("ki_key", document.getElementById("key").value.trim());
+    benutzerAnzeigen();
+    toast("Gespeichert");
+  };
+  document.getElementById("demoReset")?.addEventListener("click", () => { if (confirm("Demo-Daten zurücksetzen?")) { store.zuruecksetzen(); location.reload(); } });
+}
+
+// ------------------------------------------------------------------ Start
+function benutzerAnzeigen() {
+  document.getElementById("benutzerBtn").textContent = "👤 " + (benutzer() || "Name eingeben");
+}
+document.getElementById("benutzerBtn").onclick = () => {
+  const n = prompt("Ihr Name / Kürzel (für das Protokoll):", benutzer());
+  if (n !== null) { ls.set("benutzer", n.trim()); benutzerAnzeigen(); }
+};
+
+(async () => {
+  benutzerAnzeigen();
+  try { CFG = await (await fetch("config.json", { cache: "no-store" })).json(); } catch { CFG = {}; }
+  const demo = !CFG.clientId || !CFG.excelLink || new URLSearchParams(location.search).has("demo");
+  store = demo ? new DemoStore(benutzer) : new ExcelStore(CFG, benutzer);
+  if (demo) document.getElementById("banner").innerHTML = `<div class="banner">Demo-Modus – Daten nur auf diesem Gerät. Für Excel/Office 365 config.json ausfüllen (siehe Anleitung).</div>`;
+  try { await store.init(); } catch (e) {
+    $app.innerHTML = `<div class="alert rot">Verbindung zur Excel-Datei fehlgeschlagen: ${esc(e.message)}</div><button onclick="location.reload()">Erneut versuchen</button>`;
+    return;
+  }
+  route();
+})();
+
+export { ampel };

@@ -1,88 +1,104 @@
 # Implantat-Inventar
 
-Browserbasierte Bestandsführung für Implantate mit Soll/Ist-Ampel –
-optimiert für iPads direkt am Schrank, nutzbar von jedem PC in Saal und Büro.
+Soll/Ist-Ampel für Implantatschränke – im Browser auf dem iPad am Schrank, in jedem Saal und Büro.
+**Kein eigener Server:** Die Daten liegen in **einer Excel-Datei in Office 365** (SharePoint/OneDrive).
+Wareneingang per **Foto mehrerer Kisten** (Beschriftung nach oben).
 
 | Ampel | Bedeutung |
 |---|---|
-| 🟢 Grün | Ist ≥ Soll |
-| 🟡 Gelb | knapp: Ist < Soll, aber ≥ Mindestbestand |
-| 🔴 Rot | fehlt: Ist < Mindestbestand (Standard: 0 Stück) |
+| 🟢 grün | Ist ≥ Soll |
+| 🟡 gelb | knapp: unter Soll, aber ≥ Mindestbestand |
+| 🔴 rot | fehlt: unter Mindestbestand bzw. 0 |
 
-Verfallene Stücke zählen **nicht** zum Ist-Bestand und werden extra gewarnt;
-Stücke mit Verfall in ≤ 30 Tagen werden gelb markiert.
-
-## Funktionen
-
-- **Übersicht** aller Schränke mit Ampel-Zählern, Bestellliste als CSV (Excel)
-- **Schrankansicht** mit großen Soll/Ist-Kacheln, gruppiert nach Implantattyp,
-  Filter „nur fehlend/knapp“, aktualisiert sich automatisch alle 20 s
-- **Kiosk-Modus** für das fest montierte iPad: `http://server:8080/#/schrank/1?kiosk=1`
-- **Wareneingang per Foto**: iPad-Kamera → UDI-Barcode (GS1-DataMatrix, GS1-128, HIBC)
-  wird ausgelesen → Artikel, Größe, Charge, Seriennummer, Verfallsdatum vorausgefüllt
-- **KI-Fallback (optional)**: Ist kein Barcode lesbar oder der Artikel neu, liest Claude
-  das Etikett (Hersteller, Produkt, Größe, REF, LOT, Verfall). Immer nur Vorschlag –
-  der Benutzer bestätigt.
-- **Lernender Katalog**: unbekannte GTIN → Artikel einmal anlegen, ab dann automatisch erkannt
-- **Handscanner** (USB/Bluetooth, Tastatur-Modus) werden ebenfalls unterstützt
-- **Entnahme** per Scan (exakt nach Charge/SN) oder per „−“ an der Kachel (FIFO nach Verfall)
-- **Verfallsliste**, **Protokoll** aller Bewegungen, Duplikat-Schutz bei Seriennummern
-
-## Architektur
+## So funktioniert es
 
 ```
- iPad am Schrank ─┐
- PC im OP-Saal  ──┼── Browser ──►  Inventar-Server (Python, 1 Prozess)  ──►  inventar.sqlite
- PC im Büro     ──┘   (WLAN/LAN)    Windows-VM / PC im Kliniknetz             auf Netzlaufwerk
+iPad am Schrank ─┐                              ┌─ Excel-Datei in SharePoint/OneDrive
+PC im OP-Saal   ─┼─ Browser ─ App (statische ──►│   Blatt "Artikel"   (Soll, Mindest, Ist, Ampel)
+PC im Büro      ─┘            Webseite)         │   Blatt "Buchungen" (jede Zu-/Abbuchung)
+                              Microsoft-Anmeldung└─ auch direkt in Excel lesbar & pflegbar
 ```
 
-**Warum ein kleiner Server und nicht nur eine Datei?** Ein iPad-Browser kann nicht direkt
-auf ein Netzlaufwerk (SMB) schreiben, und mehrere Geräte, die gleichzeitig dieselbe Datei
-ändern, führen früher oder später zu Datenverlust. Deshalb schreibt **nur der Server**
-in die Datenbankdatei; alle Geräte gehen über den Browser. Die Datei selbst liegt trotzdem
-zentral auf dem Netzlaufwerk (wird mitgesichert).
+- Die App ist eine **reine Webseite** (HTML/JS). Sie speichert nichts selbst, sondern liest und
+  schreibt die Excel-Datei über die offizielle Microsoft-365-Schnittstelle mit der Anmeldung des Benutzers.
+- **Ist-Bestand = Summe der Buchungen** (Excel-Formel). Die App hängt nur Zeilen an – mehrere iPads
+  gleichzeitig sind dadurch unkritisch, und jede Änderung ist nachvollziehbar.
+- **Soll/Mindestbestand, Artikel, Schränke** werden bequem **direkt in Excel** gepflegt.
+  Die Ampel ist in Excel zusätzlich als Farbmarkierung sichtbar.
 
-> ⚠️ Es darf nur **ein** Serverprozess gleichzeitig auf die Datenbankdatei zugreifen.
-> Die Datei nicht mit Excel/Access o. Ä. öffnen, solange der Server läuft.
+### Foto-Erfassung mehrerer Kisten
+1. Kisten nebeneinander legen, Beschriftung nach oben, von oben ohne Spiegelung fotografieren.
+2. **Barcodes** (UDI-DataMatrix/GS1/HIBC) werden **lokal im Browser** gelesen – jede Kiste ein Code,
+   gruppiert nach Artikel (GTIN). Trägt eine Kiste mehrere Codes, wird sie nur einmal gezählt.
+3. **Optional KI** (Claude): zählt die Kisten zusätzlich anhand der Beschriftung und ordnet sie den
+   Artikeln zu – fängt Kisten mit unlesbarem Code auf und füllt bei neuen Artikeln Name/Größe vor.
+4. Ergebnisliste prüfen, Mengen ggf. korrigieren → **Einbuchen**.
 
-## Installation (Windows)
+Modi: **Eingang** (+), **Entnahme** (−), **Inventur** (gezählte Menge ersetzt den Ist-Bestand).
+Unbekannte Artikel werden beim ersten Mal angelegt bzw. einem vorhandenen Artikel zugeordnet –
+die GTIN wird gespeichert, ab dann erfolgt die Erkennung automatisch.
+Zusätzlich gibt es an jeder Kachel **+ / −** für einzelne Stücke.
 
-1. Python 3.11+ installieren (python.org, „Add to PATH“).
-2. Ordner auf den Server/PC kopieren.
-3. In `start.bat` den Pfad `INVENTAR_DATA_DIR` auf das Netzlaufwerk setzen (UNC-Pfad).
-4. `start.bat` ausführen → im Browser `http://<servername>:8080` öffnen.
-5. Unter **Stammdaten** Schränke, Artikel und Soll-Bestände anlegen.
-6. Auf dem iPad in Safari den Kiosk-Link öffnen → „Teilen → Zum Home-Bildschirm“,
-   dann ggf. *Geführter Zugriff* (Einstellungen → Bedienungshilfen) aktivieren.
+## Ausprobieren (Demo-Modus)
 
-Für Dauerbetrieb den Server als Windows-Dienst einrichten (z. B. mit NSSM) – IT fragen.
-
-### Linux / Test
+Solange `config.json` leer ist, läuft die App im Demo-Modus (Daten nur im Browser des Geräts).
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-INVENTAR_DATA_DIR=/pfad/zum/share .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080
-.venv/bin/python -m scripts.demo_daten     # optional Demo-Daten
-.venv/bin/python -m pytest tests
+npm install
+npm run dev        # http://localhost:8080
+npm test
 ```
 
-## Konfiguration (Umgebungsvariablen)
+## Einrichtung mit Office 365 (einmalig, mit der IT)
 
-| Variable | Standard | Bedeutung |
-|---|---|---|
-| `INVENTAR_DATA_DIR` | `./data` | Ordner der Datenbank (Netzlaufwerk) |
-| `INVENTAR_VERFALL_WARN_TAGE` | `30` | Vorwarnzeit Verfall |
-| `ANTHROPIC_API_KEY` | – | aktiviert die KI-Etikettenerkennung |
-| `INVENTAR_AI` | `auto` | `off` schaltet KI aus |
-| `INVENTAR_AI_MODEL` | `claude-opus-5-5` | Modell für die Etikettenerkennung |
+### 1. Excel-Datei ablegen
+`vorlage/Implantat-Inventar.xlsx` in eine SharePoint-Bibliothek (z. B. Team „OP-Pflege“) hochladen.
+Alle Benutzer brauchen **Bearbeiten-Rechte**. Beispielzeilen löschen, eigene Artikel/Soll eintragen.
+Tabellen `tArtikel`/`tBuchungen` und Spaltennamen nicht umbenennen.
+Den **Link** der Datei kopieren („Link kopieren“ – Personen in der Organisation).
 
-## Hinweise Klinik-IT / Datenschutz
+### 2. App-Registrierung in Microsoft Entra ID (IT/Admin)
+- Entra Admin Center → App-Registrierungen → Neu: „Implantat-Inventar“, nur dieses Verzeichnis
+- Plattform **Single-Page-Anwendung (SPA)**, Umleitungs-URI = Web-Adresse der App (Schritt 3),
+  z. B. `https://inventar.<klinik>.de/`
+- API-Berechtigungen: Microsoft Graph → delegiert → **`Files.ReadWrite.All`** → Administratorzustimmung erteilen
+- Notieren: **Anwendungs-ID (clientId)** und **Verzeichnis-ID (tenantId)**
 
-- Es werden **keine Patientendaten** gespeichert (Feld „Saal/OP-Nr.“ bewusst ohne Patientenbezug).
-- KI-Erkennung sendet das **Foto des Etiketts** an die Anthropic-API (Cloud). Vor Aktivierung
-  mit IT-Sicherheit/Datenschutz abstimmen; ohne API-Key läuft alles rein lokal (Barcode).
-- **Kamera im Browser:** Der Foto-Button nutzt die iPad-Kamera-App und funktioniert auch über
-  http. Für einen späteren Live-Scanner im Browser ist HTTPS (internes Zertifikat) nötig.
-- Noch **keine Benutzeranmeldung** – Name wird pro Gerät für das Protokoll gespeichert.
-  Für den Produktivbetrieb: Anmeldung (z. B. AD/LDAP) ergänzen.
-- Backup: Datenbankdatei wird mit dem Netzlaufwerk gesichert.
+### 3. Webseite bereitstellen (statisch, kein Server zu betreiben)
+`npm run build` erzeugt den Ordner `dist/`. Diesen auf einen **statischen HTTPS-Webspeicher** kopieren,
+z. B. **Azure Static Web Apps** (kostenlose Stufe, im Klinik-Tenant) oder ein vorhandener interner Webserver.
+Hinweis: Eine SharePoint-Bibliothek kann HTML-Seiten nicht als App ausführen.
+
+### 4. `config.json` ausfüllen (im bereitgestellten Ordner)
+```json
+{ "clientId": "…", "tenantId": "…", "excelLink": "https://<klinik>.sharepoint.com/:x:/s/…", "kiModell": "claude-opus-5-5" }
+```
+
+### 5. iPads
+Safari → App-Adresse öffnen → mit dem Klinik-Konto anmelden.
+Für fest montierte iPads unter *Einstellungen* den Kiosk-Link des Schranks öffnen → Teilen →
+„Zum Home-Bildschirm“, optional *Geführter Zugriff*.
+
+## KI-Erkennung (optional)
+Unter *Einstellungen* pro Gerät einen Anthropic-API-Schlüssel eintragen.
+- Fotos der Etiketten werden an Anthropic (Cloud) übertragen – **nur nach Freigabe durch
+  IT-Sicherheit/Datenschutz**. Auf den Etiketten stehen keine Patientendaten.
+- Der Schlüssel liegt im Browser des Geräts – nur auf klinikeigenen, verwalteten iPads verwenden.
+- Ohne Schlüssel funktioniert alles über die Barcodes (lokal, offline).
+
+## Bekannte Einschränkungen
+- **Anmeldung:** Microsoft-Anmeldungen in reinen Web-Apps laufen nach ca. 24 h ab; auf iPads kann daher
+  etwa täglich eine erneute Anmeldung nötig sein (abhängig von den Richtlinien der Klinik-IT).
+- Erkennung hängt von der Fotoqualität ab: Barcodes müssen scharf und ohne Spiegelung sichtbar sein.
+  Bei vielen Kisten lieber 2 Fotos machen. Mengen vor dem Buchen immer kurz prüfen.
+- Es wird nur die **Stückzahl** geführt (kein Verfallsdatum/Charge).
+
+## Projektaufbau
+| Pfad | Inhalt |
+|---|---|
+| `src/main.js` | Oberfläche (Übersicht, Schrank, Foto-Erfassung, Protokoll, Einstellungen) |
+| `src/store.js` | Excel-Anbindung (Microsoft Graph) und Demo-Speicher |
+| `src/scan.js` | Mehrfach-Barcodeerkennung, KI-Zählung, Zusammenführen |
+| `src/gs1.js` | UDI-Parser (GS1, HIBC) |
+| `vorlage/` | Excel-Vorlage + Erzeugungsskript |
+| `public/` | HTML, CSS, `config.json` |

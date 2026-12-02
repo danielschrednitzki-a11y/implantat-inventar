@@ -4,26 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Implantate">
 <title>Implantat-Inventar</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="banner"></div>
 <header>
   <a href="#/" class="brand">Implantat-Inventar</a>
   <nav>
     <a href="#/" data-nav="uebersicht">Übersicht</a>
-    <a href="#/eingang" data-nav="eingang">Eingang</a>
-    <a href="#/entnahme" data-nav="entnahme">Entnahme</a>
-    <a href="#/verfall" data-nav="verfall">Verfall</a>
-    <a href="#/stammdaten" data-nav="stammdaten">Stammdaten</a>
-    <a href="#/journal" data-nav="journal">Protokoll</a>
+    <a href="#/foto?modus=eingang" data-nav="foto">Foto-Erfassung</a>
+    <a href="#/protokoll" data-nav="protokoll">Protokoll</a>
+    <a href="#/einstellungen" data-nav="einstellungen">Einstellungen</a>
   </nav>
   <button id="benutzerBtn" class="ghost" title="Benutzer"></button>
 </header>
-<main id="app"></main>
+<main id="app"><div class="card row"><div class="spinner"></div> Lade …</div></main>
 <div id="toast"></div>
-<script src="/static/app.js"></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,23 @@
+{
+  "name": "implantat-inventar",
+  "version": "1.0.0",
+  "description": "Browserbasierte Bestandsführung für Implantate mit Soll/Ist-Ampel – optimiert für iPads direkt am Schrank, nutzbar von jedem PC in Saal und Büro.",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --serve",
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "@azure/msal-browser": "^5.31.0",
+    "zxing-wasm": "^3.1.8"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "type": "module",
+  "private": true
+}

@@ -109,3 +109,17 @@ body.kiosk .tile .ist { font-size: 48px; }
   .tiles { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
   .tile .ist { font-size: 32px; }
 }
+
+/* Foto-Erfassung mehrerer Kisten */
+.modus { display: inline-flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.modus a { padding: 12px 18px; text-decoration: none; color: var(--text); font-weight: 600; }
+.modus a.active { background: var(--accent); color: var(--accent-text); }
+.bildwrap { position: relative; display: inline-block; max-width: 100%; }
+.bildwrap canvas { max-width: 100%; max-height: 420px; border-radius: 10px; display: block; }
+.erg td input, .erg td select { min-height: 44px; }
+.erg td.zahl { text-align: center; font-weight: 700; font-size: 18px; }
+.erg input.menge { width: 84px; text-align: center; font-size: 20px; font-weight: 700; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; background: var(--bg); }
+.badge.neu { background: var(--gelb-bg); color: #8a6700; }
+.banner { background: var(--gelb-bg); color: #8a6700; padding: 8px 16px; text-align: center; font-size: 14px; font-weight: 600; }
+.tile .aktion { gap: 8px; }

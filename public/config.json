@@ -1,0 +1,7 @@
+{
+  "_hinweis": "Von der IT einmalig auszufüllen. Leer lassen = Demo-Modus (Daten nur lokal im Browser).",
+  "clientId": "",
+  "tenantId": "",
+  "excelLink": "",
+  "kiModell": "claude-opus-5-5"
+}
