@@ -40,7 +40,7 @@ function dialog(text, { eingabe = null, ok = "OK", abbrechen = "Abbrechen", list
       <div class="dlg-inhalt"><div class="dlg-titel" id="dlgT">${esc(titel)}</div>
       ${rest.length ? `<div class="dlg-text">${esc(rest.join("\n")).replace(/\n/g, "<br>")}</div>` : ""}
       ${liste ? `<ul class="dlg-liste">${liste.map((l, i) => mengen
-        ? `<li class="mit-menge"><label for="dlgM${i}">${esc(l)}</label><span class="stepper"><button type="button" data-m="-1" aria-label="weniger">−</button><input id="dlgM${i}" class="dlg-menge" type="number" min="0" max="999" inputmode="numeric" value="1"><button type="button" data-m="1" aria-label="mehr">+</button></span></li>`
+        ? `<li class="mit-menge"><label for="dlgM${i}">${esc(l)}</label><span class="stepper"><button type="button" data-m="-1" aria-label="weniger">−</button><input id="dlgM${i}" class="dlg-menge" type="number" min="0" max="${Array.isArray(mengen) ? mengen[i] : 999}" inputmode="numeric" value="1"><button type="button" data-m="1" aria-label="mehr">+</button></span></li>`
         : `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
       ${eingabe !== null ? `<input id="dlgInput" value="${esc(eingabe)}" autocomplete="off">` : ""}</div>
       ${knoepfe ? `<div class="dlg-knoepfe senkrecht">${knoepfe.map((k, i) => `<button type="button" data-k="${i}">${esc(k)}</button>`).join("")}<button type="button" data-x class="abbr">${esc(abbrechen)}</button></div>`
@@ -52,11 +52,11 @@ function dialog(text, { eingabe = null, ok = "OK", abbrechen = "Abbrechen", list
     // Mengen: Rückgabe als Zahlenliste (gleiche Reihenfolge wie `liste`)
     d.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => {
       const inp = b.parentElement.querySelector("input");
-      inp.value = Math.max(0, (parseInt(inp.value, 10) || 0) + +b.dataset.m);
+      inp.value = Math.min(+inp.max, Math.max(0, (parseInt(inp.value, 10) || 0) + +b.dataset.m));
     }));
     d.querySelector("form").onsubmit = (e) => {
       e.preventDefault();
-      zu(mengen ? [...d.querySelectorAll(".dlg-menge")].map((i) => Math.max(0, parseInt(i.value, 10) || 0))
+      zu(mengen ? [...d.querySelectorAll(".dlg-menge")].map((i) => Math.min(+i.max, Math.max(0, parseInt(i.value, 10) || 0)))
         : eingabe !== null ? d.querySelector("input").value.trim() : true);
     };
     d.querySelector("[data-x]").onclick = nein;
@@ -307,19 +307,24 @@ async function viewUebersicht(m, q) {
 
   const markierte = () => [...auswahl].map((id) => artikel.find((a) => a.ID === id)).filter(Boolean);
   document.getElementById("heraus").onclick = async () => {
-    const liste = markierte();
-    const ohne = liste.filter((a) => a.Ist <= 0);
-    const buchbar = liste.filter((a) => a.Ist > 0);
+    const buchbar = markierte().filter((a) => a.Ist > 0);
+    const ohne = auswahl.size - buchbar.length;
     if (!buchbar.length) return toast("Kein Bestand vorhanden – nichts herausgenommen", true);
+    const mengen = await dialog(`Artikel herausnehmen\nAnzahl je Artikel wählen (höchstens der vorhandene Bestand).${ohne ? `\n${ohne} Artikel ohne Bestand ${ohne === 1 ? "wird" : "werden"} übersprungen.` : ""}`, {
+      liste: buchbar.map((a) => `${artName(a)} – ${a.Schrank} (Bestand ${a.Ist})`), mengen: buchbar.map((a) => a.Ist), ok: "Herausnehmen" });
+    if (!mengen) return;
+    const buchungen = buchbar.map((a, i) => ({ ArtikelID: a.ID, Menge: -Math.min(mengen[i], a.Ist), Art: "Entnahme", Info: "Übersicht" })).filter((b) => b.Menge < 0);
+    if (!buchungen.length) return toast("Anzahl 0 – nichts gebucht", true);
     try {
-      await store.buchen(buchbar.map((a) => ({ ArtikelID: a.ID, Menge: -1, Art: "Entnahme", Info: "Übersicht" })));
+      await store.buchen(buchungen);
       auswahl.clear();
       await laden();
-      toast(`${buchbar.length} Artikel herausgenommen${ohne.length ? ` · ${ohne.length} ohne Bestand übersprungen` : ""}`, false, {
+      const stueck = buchungen.reduce((n, b) => n - b.Menge, 0);
+      toast(`${stueck} Stück herausgenommen (${buchungen.length} Artikel)`, false, {
         text: "Widerrufen",
         fn: async () => {
           try {
-            await store.buchen(buchbar.map((a) => ({ ArtikelID: a.ID, Menge: 1, Art: "Korrektur", Info: "Entnahme widerrufen" })));
+            await store.buchen(buchungen.map((b) => ({ ArtikelID: b.ArtikelID, Menge: -b.Menge, Art: "Korrektur", Info: "Entnahme widerrufen" })));
             await laden(); toast("Entnahme widerrufen");
           } catch (e) { toast(e.message, true); }
         },
