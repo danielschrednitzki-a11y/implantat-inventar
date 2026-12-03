@@ -23,7 +23,8 @@ function yymmdd(s) {
 function clean(raw) {
   return String(raw).trim()
     .replace(/^\][A-Za-z]\d/, "")                // Symbologie-Kennung (]d2, ]C1)
-    .replaceAll("<GS>", GS).replaceAll("\\x1d", GS).replaceAll("~1", GS);
+    .replaceAll("<GS>", GS).replaceAll("\\x1d", GS).replaceAll("~1", GS)
+    .replace(/^\x1d+/, "");                       // führendes Trennzeichen (FNC1 als GS kodiert)
 }
 
 function store(out, ai, val) {

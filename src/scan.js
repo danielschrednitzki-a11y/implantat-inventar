@@ -11,7 +11,7 @@
 import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader";
 import Anthropic from "@anthropic-ai/sdk";
 import { parseCode } from "./gs1.js";
-import { normGtin } from "./store.js";
+import { normGtin, codesVon } from "./store.js";
 
 prepareZXingModule({
   overrides: { locateFile: (p, prefix) => (p.endsWith(".wasm") ? new URL("zxing_reader.wasm", document.baseURI).href : prefix + p) },
@@ -174,15 +174,17 @@ ${liste || "(leer)"}`;
 // werden den KI-Gruppen zugeordnet. Übrig gebliebene unbekannte Codes werden zum Ignorieren vorgeschlagen.
 export function zusammenfuehren(kisten, ki, katalog) {
   const norm = (r) => String(r || "").replace(/[\s.\-/]/g, "").toUpperCase();
-  const finde = (gtin, ref) =>
-    (gtin && katalog.find((a) => a.GTIN && a.GTIN === gtin)) ||
+  // Artikel über einen seiner gespeicherten Codes finden (ein Artikel kann mehrere tragen)
+  const finde = (key, ref) =>
+    (key && katalog.find((a) => codesVon(a).includes(key))) ||
     (ref && katalog.find((a) => a.REF && norm(a.REF) === norm(ref))) || null;
 
   let zeilen = [];
   for (const k of kisten) {
-    const art = finde(k.gtin, k.ref);
+    const art = finde(k.key, k.ref);
     const z = art && zeilen.find((x) => x.artikel?.ID === art.ID);
-    if (z) { z.barcode += k.anzahl; z.keys.push(k.key); continue; }
+    // mehrere Codes desselben Artikels: jede Kiste trägt jeden Code einmal -> Kisten = größte Anzahl, nicht Summe
+    if (z) { z.barcode = Math.max(z.barcode, k.anzahl); z.keys.push(k.key); continue; }
     zeilen.push({ artikel: art, keys: [k.key], gtin: k.gtin, neu: art ? null : { REF: k.ref || "", GTIN: k.gtin }, barcode: k.anzahl, ki: null });
   }
 
@@ -197,7 +199,7 @@ export function zusammenfuehren(kisten, ki, katalog) {
     const haupt = passend.find((z) => z.artikel) || passend[0] ||
       { artikel: null, keys: [], gtin: "", neu: { REF: "", GTIN: "" }, barcode: 0, ki: null };
     if (!passend.length) zeilen.push(haupt);
-    for (const z of passend) if (z !== haupt) { haupt.barcode += z.barcode; haupt.keys.push(...z.keys); if (!haupt.gtin) haupt.gtin = z.gtin; }
+    for (const z of passend) if (z !== haupt) { haupt.barcode = Math.max(haupt.barcode, z.barcode); haupt.keys.push(...z.keys); if (!haupt.gtin) haupt.gtin = z.gtin; }
     zeilen = zeilen.filter((z) => z === haupt || !passend.includes(z));
     if (!haupt.artikel && art) { haupt.artikel = art; haupt.neu = null; }
     if (!haupt.artikel) {

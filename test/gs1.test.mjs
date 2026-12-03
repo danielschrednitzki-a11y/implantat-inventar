@@ -27,3 +27,9 @@ test("HIBC", () => {
   assert.equal(d.gtin, "HIBC:A123BJC5D6E7");
 });
 test("Unsinn", () => assert.equal(parseCode("hallo welt"), null));
+
+test("GS1 DataMatrix mit führendem GS-Zeichen", () => {
+  const r = parseCode("\x1d010088902420583317290630101234");
+  assert.equal(r.gtin, "00889024205833");
+  assert.equal(r.charge, "1234");
+});

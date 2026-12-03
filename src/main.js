@@ -1,5 +1,5 @@
 // Implantat-Inventar – Oberfläche (läuft komplett im Browser; Daten in Supabase, alternativ Excel/Demo)
-import { ExcelStore, DemoStore, ampel } from "./store.js";
+import { ExcelStore, DemoStore, ampel, normCodes } from "./store.js";
 import { SupabaseStore } from "./supabase-store.js";
 import LAYOUT_SQL from "../supabase/layout.sql";
 import { ladeBild, leseAlleCodes, zaehleKisten, kiZaehlen, zusammenfuehren, codeSchluessel } from "./scan.js";
@@ -588,11 +588,40 @@ async function viewFoto(_m, q) {
     const pv = document.createElement("canvas");
     const f = Math.min(1, 1200 / Math.max(canvas.width, canvas.height));
     pv.width = canvas.width * f; pv.height = canvas.height * f;
-    const zeileVon = (fund) => { const k = codeSchluessel(fund.text); return k ? zeilen.findIndex((z) => z.keys?.includes(k)) : -1; };
+    const rohZeile = (fund) => { const k = codeSchluessel(fund.text); return k ? zeilen.findIndex((z) => z.keys?.includes(k)) : -1; };
+    // Vorschlag „Zweit-Code“: Liegen alle Codes einer unbekannten Zeile jeweils direkt neben Codes derselben
+    // anderen Zeile (gleiche Anzahl), sind es vermutlich weitere Codes auf denselben Kisten.
+    {
+      const nahe = 0.18 * Math.max(canvas.width, canvas.height);
+      const mitZeile = funde.map((fd) => ({ fd, i: rohZeile(fd) })).filter((x) => x.i >= 0);
+      zeilen.forEach((z, i) => {
+        if (z.artikel || z.ki !== null) return;
+        const eigene = mitZeile.filter((x) => x.i === i);
+        if (!eigene.length) return;
+        const ziele = eigene.map(({ fd }) => {
+          let best = null, d = Infinity;
+          for (const x of mitZeile) if (x.i !== i) { const e = Math.hypot(x.fd.x - fd.x, x.fd.y - fd.y); if (e < d) { d = e; best = x.i; } }
+          return d < nahe ? best : null;
+        });
+        const c = ziele[0];
+        if (c !== null && c < i && ziele.every((t) => t === c) && zeilen[c].zweitVon === undefined && z.barcode <= Math.max(zeilen[c].barcode, zeilen[c].ki ?? 0)) {
+          z.zweitVon = c; z.ignorieren = false;
+          // Artikelnummer aus dem Zweit-Code (z. B. HIBC) für den neuen Artikel übernehmen
+          if (!zeilen[c].artikel && zeilen[c].neu && !zeilen[c].neu.REF && z.neu?.REF) zeilen[c].neu.REF = z.neu.REF;
+        }
+      });
+    }
+    // Zeile, zu der ein Code im Foto gezählt wird (Zweit-Codes zeigen die Nummer ihrer Hauptzeile)
+    const wahl = (i) => erg.querySelector(`tr[data-i="${i}"] .art`)?.value ?? "";
+    const zeileVon = (fund) => {
+      let i = rohZeile(fund);
+      for (let n = 0; i >= 0 && wahl(i).startsWith("__zu:") && n < 5; n++) i = +wahl(i).slice(5);
+      return i;
+    };
     const zeichneVorschau = () => {
       const g = pv.getContext("2d");
       g.drawImage(canvas, 0, 0, pv.width, pv.height);
-      const ign = new Set([...erg.querySelectorAll("tr.ignoriert")].map((tr) => +tr.dataset.i));
+      const ign = new Set([...erg.querySelectorAll("tr.ignoriert:not(.zweit)")].map((tr) => +tr.dataset.i));
       const rad = Math.max(14, Math.round(Math.max(pv.width, pv.height) / 55));
       for (const fund of funde) {
         const i = zeileVon(fund);
@@ -611,9 +640,12 @@ async function viewFoto(_m, q) {
     };
     const summeB = zeilen.reduce((n, z) => n + z.barcode, 0);
     const anzIgn = zeilen.filter((z) => z.ignorieren).length;
-    const optionen = (z) => `<option value="">＋ Neu anlegen</option><option value="__ign" ${z.ignorieren ? "selected" : ""}>Ignorieren</option>
+    const anzZweit = zeilen.filter((z) => z.zweitVon !== undefined).length;
+    const optionen = (z, i) => `<option value="">＋ Neu anlegen</option><option value="__ign" ${z.ignorieren ? "selected" : ""}>Ignorieren</option>
+      ${zeilen.length > 1 ? `<optgroup label="Weiterer Code auf derselben Kiste wie">${zeilen.map((_, j) => j === i ? "" :
+        `<option value="__zu:${j}" ${z.zweitVon === j ? "selected" : ""}>Zweit-Code von Zeile ${j + 1}</option>`).join("")}</optgroup>` : ""}
       <optgroup label="Vorhandener Artikel">` +
-      artikel.map((a) => `<option value="${esc(a.ID)}" ${!z.ignorieren && z.artikel?.ID === a.ID ? "selected" : ""}>${esc(a.Hersteller)} ${esc(artName(a))}${a.REF ? " · REF " + esc(a.REF) : ""} · ${esc(a.Schrank)}</option>`).join("") + `</optgroup>`;
+      artikel.map((a) => `<option value="${esc(a.ID)}" ${!z.ignorieren && z.zweitVon === undefined && z.artikel?.ID === a.ID ? "selected" : ""}>${esc(a.Hersteller)} ${esc(artName(a))}${a.REF ? " · REF " + esc(a.REF) : ""} · ${esc(a.Schrank)}</option>`).join("") + `</optgroup>`;
     // Spalten wie in den Stammdaten (Breiten in %)
     const SP = [["Erkannt", 11], ["Zuordnung", 19], ["Hersteller", 10], ["Bezeichnung *", 17], ["Größe", 9], ["REF", 9], ["Kategorie", 11], ["Soll", 6],
       [modus === "inventur" ? "Gezählt" : "Menge", 7], ...(modus === "inventur" ? [["Ist bisher", 6]] : [])];
@@ -631,9 +663,11 @@ async function viewFoto(_m, q) {
             ${ki?.hinweis ? `<div class="muted small" style="margin-top:6px">${esc(ki.hinweis)}</div>` : ""}
             ${kiFehler ? `<div class="alert gelb small">KI nicht verfügbar: ${esc(kiFehler)}</div>` : ""}
             ${anzIgn ? `<div class="muted small" style="margin-top:6px">${anzIgn} Code(s) konnte die KI keiner Kiste zuordnen – vermutlich Zweit-Codes derselben Packungen. Sie stehen unten auf „Ignorieren“.</div>` : ""}
-            ${!ki && zeilen.length ? `<div class="muted small" style="margin-top:6px">Auf einer Packung stehen oft mehrere Codes. Ohne KI bitte Mengen und doppelte Zeilen prüfen (doppelte auf „Ignorieren“ stellen).</div>` : ""}
+            ${anzZweit ? `<div class="muted small" style="margin-top:6px">${anzZweit} Code(s) liegen jeweils auf denselben Kisten wie ein anderer Code und sind als „Zweit-Code“ vorgeschlagen. Sie werden beim Artikel gespeichert, aber nicht extra gezählt.</div>` : ""}
+            ${!ki && zeilen.some((z) => !z.artikel && z.zweitVon === undefined) ? `<div class="muted small" style="margin-top:6px">Auf einer Kiste stehen oft mehrere Codes. Gehört eine Zeile zur selben Kiste wie eine andere, unter Zuordnung „Zweit-Code von Zeile …“ wählen – die App merkt sich das für die nächsten Fotos.</div>` : ""}
             ${zeilen.length || funde.length ? `<ul class="legende-foto" aria-label="Legende">
               <li><span class="lg-nr">1</span> Code gehört zu Zeile 1 der Liste und wird gebucht</li>
+              <li><span class="lg-nr">1</span> auch bei Zweit-Codes: Code gehört zur selben Kiste wie Zeile 1</li>
               <li><span class="lg-nr grau">4</span> Zeile steht auf „Ignorieren“ – wird nicht gebucht</li>
               <li><span class="lg-nr grau">?</span> Code ohne Artikelnummer (z. B. nur Charge/Verfall) – wird nicht gezählt</li>
               <li><span class="badge ki">KI 2</span> von der KI gezählte Kisten</li>
@@ -650,22 +684,24 @@ async function viewFoto(_m, q) {
           <colgroup>${SP.map(([, w]) => `<col style="width:${(w * 100 / summeSp).toFixed(2)}%">`).join("")}</colgroup>
           <tr>${SP.map(([t]) => `<th>${t}</th>`).join("")}</tr>
           ${zeilen.map((z, i) => {
-            const w = werte(z, z.ignorieren ? null : z.artikel);
-            const fest = !!z.artikel && !z.ignorieren;
+            const zweit = z.zweitVon !== undefined;
+            const aus = z.ignorieren || zweit;
+            const w = werte(z, aus ? null : z.artikel);
+            const fest = !!z.artikel && !aus;
             return `
-            <tr data-i="${i}" class="${z.ignorieren ? "ignoriert" : ""}">
+            <tr data-i="${i}" class="${aus ? "ignoriert" : ""}${zweit ? " zweit" : ""}">
               <td class="erkannt"><span class="nr" aria-label="Nummer im Foto">${i + 1}</span>${z.ki !== null ? `<span class="badge ki">KI ${z.ki}</span>` : ""}${z.barcode ? `<span class="badge">Code ${z.barcode}</span>` : ""}
                 ${z.sicherheit && z.sicherheit !== "hoch" ? `<span class="badge neu">unsicher</span>` : ""}
                 ${z.keys?.length ? `<div class="codes">${z.keys.map((k) => esc(k.replace(/^REF:/, "REF "))).join("<br>")}</div>` : ""}</td>
-              <td><select class="art" aria-label="Zuordnung">${optionen(z)}</select>
-                ${z.artikel && !z.ignorieren && z.artikel.Schrank !== $schrank.value ? `<div class="small" style="color:var(--gelb-text)">liegt in „${esc(z.artikel.Schrank)}“</div>` : ""}</td>
-              ${FELDER.map((f) => `<td><input data-f="${f}" value="${esc(w[f])}" title="${esc(w[f])}" ${f === "Soll" ? 'type="number" min="0" inputmode="numeric"' : ""} ${fest || z.ignorieren ? "disabled" : ""}></td>`).join("")}
-              <td><input class="menge" type="number" min="0" inputmode="numeric" value="${z.menge}" ${z.ignorieren ? "disabled" : ""} aria-label="Menge"></td>
+              <td><select class="art" aria-label="Zuordnung">${optionen(z, i)}</select>
+                ${z.artikel && !aus && z.artikel.Schrank !== $schrank.value ? `<div class="small" style="color:var(--gelb-text)">liegt in „${esc(z.artikel.Schrank)}“</div>` : ""}</td>
+              ${FELDER.map((f) => `<td><input data-f="${f}" value="${esc(w[f])}" title="${esc(w[f])}" ${f === "Soll" ? 'type="number" min="0" inputmode="numeric"' : ""} ${fest || aus ? "disabled" : ""}></td>`).join("")}
+              <td><input class="menge" type="number" min="0" inputmode="numeric" value="${aus ? 0 : z.menge}" ${aus ? "disabled" : ""} aria-label="Menge"></td>
               ${modus === "inventur" ? `<td class="zahl">${z.artikel ? z.artikel.Ist : "–"}</td>` : ""}
             </tr>`;
           }).join("")}
         </table></div>
-        ${zeilen.some((z) => z.gtin) ? `<p class="muted small">Die gelesenen Codes werden beim neuen bzw. zugeordneten Artikel gespeichert – beim nächsten Foto wird er automatisch erkannt.</p>` : ""}
+        ${zeilen.some((z) => z.keys?.length) ? `<p class="muted small">Alle gelesenen Codes einer Kiste (inkl. Zweit-Codes) werden beim Artikel gespeichert – beim nächsten Foto wird die Kiste automatisch erkannt und nur einmal gezählt, auch ohne KI.</p>` : ""}
         <div class="row" style="margin-top:16px">
           <button class="big" id="buchen">${modus === "eingang" ? "Lieferung einbuchen" : modus === "entnahme" ? "Entnahme buchen" : "Inventur übernehmen"}</button>
           <button class="ghost" id="verwerfen">Verwerfen</button>
@@ -679,12 +715,15 @@ async function viewFoto(_m, q) {
       const z = zeilen[+tr.dataset.i];
       const sel = tr.querySelector(".art");
       sel.onchange = () => {
-        const v = sel.value, ign = v === "__ign", a = artikel.find((x) => x.ID === v);
+        const v = sel.value, zweit = v.startsWith("__zu:"), ign = v === "__ign" || zweit, a = artikel.find((x) => x.ID === v);
         const w = werte(z, a);
         tr.classList.toggle("ignoriert", ign);
+        tr.classList.toggle("zweit", zweit);
         zeichneVorschau();
         tr.querySelectorAll("[data-f]").forEach((inp) => { inp.value = w[inp.dataset.f] ?? ""; inp.disabled = ign || !!a; });
-        tr.querySelector(".menge").disabled = ign;
+        const m = tr.querySelector(".menge");
+        m.disabled = ign;
+        m.value = ign ? 0 : z.menge;
       };
     });
     document.getElementById("verwerfen")?.addEventListener("click", () => (erg.innerHTML = ""));
@@ -702,18 +741,28 @@ async function viewFoto(_m, q) {
         const buchungen = [];
         const ziel = $schrank.value;
         let aktuell = null;
+        // Zweit-Codes ihrer Hauptzeile zuschlagen (auch über mehrere Stufen)
+        const zusatz = zeilen.map(() => []);
+        zeilen.forEach((z, i) => {
+          let j = i;
+          for (let n = 0; wahl(j).startsWith("__zu:") && n < 5; n++) j = +wahl(j).slice(5);
+          if (j !== i) zusatz[j].push(...(z.keys || []));
+        });
         for (const tr of erg.querySelectorAll("tr[data-i]")) {
-          const z = zeilen[+tr.dataset.i];
+          const i = +tr.dataset.i, z = zeilen[i];
           const menge = +tr.querySelector(".menge").value || 0;
           let id = tr.querySelector(".art").value;
-          if (id === "__ign") continue;
+          if (id === "__ign" || id.startsWith("__zu:")) continue;
+          const codes = [...(z.keys || []), ...zusatz[i]];
           if (!id) {
             if (!menge) continue;
             const w = Object.fromEntries([...tr.querySelectorAll("[data-f]")].map((i) => [i.dataset.f, i.value.trim()]));
-            id = await store.neuerArtikel({ ...w, Schrank: ziel, GTIN: z.gtin || "", Soll: +w.Soll || 0, Mindest: 1 });
-          } else if (z.gtin) {
+            id = await store.neuerArtikel({ ...w, Schrank: ziel, GTIN: normCodes(codes.join(" ")), Soll: +w.Soll || 0, Mindest: 1 });
+          } else if (codes.length) {
+            // alle Codes der Kiste beim Artikel merken – beim nächsten Foto werden sie automatisch erkannt
             const a = artikel.find((x) => x.ID === id);
-            if (a && !a.GTIN) await store.gtinLernen(a, z.gtin); // Zuordnung merken
+            const neu = a && normCodes(`${a.GTIN || ""} ${codes.join(" ")}`);
+            if (a && neu !== normCodes(a.GTIN)) await store.gtinLernen(a, neu);
           }
           if (modus === "inventur") {
             aktuell ||= await store.artikel();
@@ -934,7 +983,7 @@ async function viewStammdaten(_m, q) {
       Import: CSV aus Excel mit Spalten Schrank; Kategorie; Hersteller; Bezeichnung; Größe; REF; GTIN; Soll; Mindest (optional „Ist“ als Anfangsbestand).</p>
     <div class="tablewrap"><table class="stamm">
       <colgroup><col style="width:30px">${F.map(([, w]) => `<col style="width:${(w * 100 / F.reduce((n, [, x]) => n + x, 0)).toFixed(2)}%">`).join("")}<col style="width:40px"><col style="width:52px"></colgroup>
-      <tr><th></th>${F.map(([f]) => `<th>${f === "Mindest" ? "Mind." : f}</th>`).join("")}<th>Ist</th><th></th></tr>
+      <tr><th></th>${F.map(([f]) => `<th>${f === "Mindest" ? "Mind." : f === "GTIN" ? "Codes (GTIN/HIBC)" : f}</th>`).join("")}<th>Ist</th><th></th></tr>
       ${liste.map((a) => `<tr data-id="${esc(a.ID)}"><td><span class="dot ${FARBE[a.Status]}"></span></td>${F.map((f) => zelle(a, f)).join("")}<td class="zahl">${a.Ist}</td>
         <td><button class="ghost" data-weg title="Artikel ausblenden" aria-label="Artikel ausblenden">✕</button></td></tr>`).join("")}
       <tr id="neu"><td></td>${F.map(([f]) => `<td>${feld(f, f === "Schrank" && filter !== "*" ? filter : f === "Kategorie" ? fKat : f === "Hersteller" ? fHer : f === "Mindest" ? 1 : "", f)}</td>`).join("")}

@@ -1,12 +1,12 @@
 // Datenhaltung in Supabase (Online-Datenbank, Rechenzentrum Frankfurt).
 // Gleiche Schnittstelle wie ExcelStore/DemoStore, zusätzlich Login, Stammdatenpflege und Live-Updates.
 import { createClient } from "@supabase/supabase-js";
-import { ampel, normGtin } from "./store.js";
+import { ampel, normCodes } from "./store.js";
 
 const zuApp = (r) => {
   const a = {
     ID: r.id, Schrank: r.schrank, Kategorie: r.kategorie, Hersteller: r.hersteller, Bezeichnung: r.bezeichnung,
-    "Größe": r.groesse, REF: r.ref, GTIN: normGtin(r.gtin), Soll: r.soll ?? 0, Mindest: r.mindest ?? 0, Ist: r.ist ?? 0,
+    "Größe": r.groesse, REF: r.ref, GTIN: normCodes(r.gtin), Soll: r.soll ?? 0, Mindest: r.mindest ?? 0, Ist: r.ist ?? 0,
     Fach: r.fach ?? null, KachelX: r.kachel_x ?? null, KachelY: r.kachel_y ?? null,
   };
   a.Status = ampel(a.Ist, a.Soll, a.Mindest);
@@ -15,7 +15,7 @@ const zuApp = (r) => {
 const zuDb = (a) => {
   const o = {};
   const map = { Schrank: "schrank", Kategorie: "kategorie", Hersteller: "hersteller", Bezeichnung: "bezeichnung", "Größe": "groesse", REF: "ref", GTIN: "gtin", Soll: "soll", Mindest: "mindest" };
-  for (const [k, v] of Object.entries(map)) if (a[k] !== undefined) o[v] = k === "Soll" || k === "Mindest" ? Math.max(0, parseInt(a[k], 10) || 0) : k === "GTIN" ? normGtin(a[k]) : String(a[k] ?? "").trim();
+  for (const [k, v] of Object.entries(map)) if (a[k] !== undefined) o[v] = k === "Soll" || k === "Mindest" ? Math.max(0, parseInt(a[k], 10) || 0) : k === "GTIN" ? normCodes(a[k]) : String(a[k] ?? "").trim();
   return o;
 };
 const fehler = (error) => {

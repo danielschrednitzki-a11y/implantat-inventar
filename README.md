@@ -21,7 +21,8 @@ Soll/Ist-Ampel für Implantatschränke – im Browser auf dem iPad am Schrank, i
     (Antippen öffnet „Verschieben nach …“); Kacheln auf freie Stellen ziehen bzw. tauschen.
   - Bestellliste (CSV für Excel), Suche, Kiosk-Modus je Schrank für das iPad am Schrank.
 - **Lieferung:** mehrere Kisten (Beschriftung nach oben) fotografieren → Barcodes werden erkannt
-  und gezählt → prüfen → einbuchen. Zweiter Modus **Inventur** (gezählte Menge ersetzt den Bestand).
+  und gezählt → prüfen → einbuchen. Trägt eine Kiste mehrere Codes (DataMatrix, Strichcode, HIBC), merkt sich die App
+  alle beim Artikel (Spalte „Codes“ in den Stammdaten) – ab dem nächsten Foto wird jede Kiste ohne KI nur einmal gezählt. Zweiter Modus **Inventur** (gezählte Menge ersetzt den Bestand).
 - **Stammdaten:** Artikel, Schrank, Soll und Mindestbestand pflegen; CSV-Import aus Excel
   (Spalten `Schrank; Kategorie; Hersteller; Bezeichnung; Größe; REF; GTIN; Soll; Mindest; Ist`)
 - **Protokoll:** jede Buchung mit Zeit und Benutzer; Buchungen sind nicht löschbar (Korrektur = neue Buchung)

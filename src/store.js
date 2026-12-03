@@ -22,6 +22,16 @@ export const normGtin = (g) => {
   return g ? g.padStart(14, "0") : "";
 };
 
+// Ein Artikel kann mehrere Codes tragen (DataMatrix-GTIN, HIBC, …). Sie stehen im Feld GTIN, durch Leerzeichen getrennt.
+// Formen: 14-stellige GTIN, "HIBC:…", "REF:…" (Code ohne GTIN, nur Artikelnummer)
+export const normCode = (c) => {
+  c = String(c ?? "").trim();
+  const m = c.match(/^(HIBC|REF):(.+)$/i);
+  return m ? `${m[1].toUpperCase()}:${m[2].trim()}` : normGtin(c);
+};
+export const normCodes = (s) => [...new Set(String(s ?? "").split(/[\s,;|]+/).map(normCode).filter(Boolean))].join(" ");
+export const codesVon = (a) => normCodes(a?.GTIN).split(" ").filter(Boolean);
+
 const jetzt = () => {
   const d = new Date(), p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
@@ -36,7 +46,7 @@ export function ampel(ist, soll, mindest) {
 
 function normalisiere(a) {
   const n = (v) => (v === "" || v == null || isNaN(+v) ? 0 : +v);
-  const out = { ...a, ID: String(a.ID ?? "").trim(), GTIN: normGtin(a.GTIN), REF: String(a.REF ?? ""), Soll: n(a.Soll), Mindest: n(a.Mindest), Ist: n(a.Ist) };
+  const out = { ...a, ID: String(a.ID ?? "").trim(), GTIN: normCodes(a.GTIN), REF: String(a.REF ?? ""), Soll: n(a.Soll), Mindest: n(a.Mindest), Ist: n(a.Ist) };
   out.Status = ampel(out.Ist, out.Soll, out.Mindest); // lokal nachrechnen (identisch zur Excel-Formel)
   return out;
 }
