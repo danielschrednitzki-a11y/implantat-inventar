@@ -339,3 +339,9 @@ table.erg .nr { display: inline-flex; align-items: center; justify-content: cent
   border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; font-size: 13px; }
 table.erg tr.ignoriert .nr { background: #8e8e93; }
 table.erg .codes { font: 11px/1.35 ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
+.legende-foto { list-style: none; margin: 12px 0 0; padding: 12px 14px; background: var(--card2); border-radius: 10px; font-size: 13px; display: grid; gap: 7px; }
+.legende-foto li { display: flex; align-items: center; gap: 8px; }
+.legende-foto .badge { min-width: 62px; text-align: center; }
+.lg-nr { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; flex: none; border-radius: 50%;
+  background: #0071e3; color: #fff; font-weight: 700; font-size: 12px; box-shadow: 0 0 0 2px #fff, 0 0 0 3px #0071e3; margin: 0 20px 0 20px; }
+.lg-nr.grau { background: #8e8e93; box-shadow: 0 0 0 2px #fff, 0 0 0 3px #8e8e93; }

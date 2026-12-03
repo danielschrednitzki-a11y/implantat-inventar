@@ -632,6 +632,15 @@ async function viewFoto(_m, q) {
             ${kiFehler ? `<div class="alert gelb small">KI nicht verfügbar: ${esc(kiFehler)}</div>` : ""}
             ${anzIgn ? `<div class="muted small" style="margin-top:6px">${anzIgn} Code(s) konnte die KI keiner Kiste zuordnen – vermutlich Zweit-Codes derselben Packungen. Sie stehen unten auf „Ignorieren“.</div>` : ""}
             ${!ki && zeilen.length ? `<div class="muted small" style="margin-top:6px">Auf einer Packung stehen oft mehrere Codes. Ohne KI bitte Mengen und doppelte Zeilen prüfen (doppelte auf „Ignorieren“ stellen).</div>` : ""}
+            ${zeilen.length || funde.length ? `<ul class="legende-foto" aria-label="Legende">
+              <li><span class="lg-nr">1</span> Code gehört zu Zeile 1 der Liste und wird gebucht</li>
+              <li><span class="lg-nr grau">4</span> Zeile steht auf „Ignorieren“ – wird nicht gebucht</li>
+              <li><span class="lg-nr grau">?</span> Code ohne Artikelnummer (z. B. nur Charge/Verfall) – wird nicht gezählt</li>
+              <li><span class="badge ki">KI 2</span> von der KI gezählte Kisten</li>
+              <li><span class="badge">Code 3</span> gelesene Barcodes (eine Kiste trägt oft mehrere)</li>
+              <li><span class="badge neu">unsicher</span> KI ist sich nicht sicher – bitte prüfen</li>
+              <li class="muted">Foto antippen zum Vergrößern</li>
+            </ul>` : ""}
             ${!zeilen.length ? `<div class="alert rot">Nichts erkannt. Näher heran, ohne Spiegelung, Barcodes scharf fotografieren.</div>` : ""}
           </div>
         </div>
