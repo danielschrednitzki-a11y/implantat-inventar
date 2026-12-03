@@ -106,10 +106,11 @@ const SCHEMA = {
           bezeichnung: { type: "string" },
           groesse: { type: "string" },
           ref: { type: "string" },
+          codes: { type: "array", items: { type: "string" }, description: "Codes aus der Liste 'Gelesene Barcodes', die zu dieser Produktgruppe gehören (exakt wie dort angegeben)" },
           anzahl: { type: "integer" },
           sicherheit: { type: "string", enum: ["hoch", "mittel", "niedrig"] },
         },
-        required: ["artikel_id", "hersteller", "bezeichnung", "groesse", "ref", "anzahl", "sicherheit"],
+        required: ["artikel_id", "hersteller", "bezeichnung", "groesse", "ref", "codes", "anzahl", "sicherheit"],
         additionalProperties: false,
       },
     },
@@ -119,7 +120,7 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
-export async function kiZaehlen(canvas, katalog, apiKey, modell) {
+export async function kiZaehlen(canvas, katalog, apiKey, modell, kisten = []) {
   const c = document.createElement("canvas");
   const f = Math.min(1, 2400 / Math.max(canvas.width, canvas.height));
   c.width = Math.round(canvas.width * f);
@@ -133,6 +134,12 @@ Zähle die Packungen und gruppiere sie nach identischem Produkt (gleiche REF/Gr�
 Lies nur, was tatsächlich auf den Etiketten steht. Größenangaben genau übernehmen.
 Ordne jede Gruppe einer ID aus dem Katalog zu, wenn REF bzw. Produkt und Größe eindeutig passen; sonst artikel_id leer lassen.
 Packungen, die nur teilweise im Bild oder unlesbar sind: mitzählen, wenn eindeutig, sonst im Hinweis erwähnen.
+Auf einer Packung sind oft mehrere Barcodes (DataMatrix, Strichcodes). Ordne jeder Gruppe unter "codes" alle Codes aus der
+Liste „Gelesene Barcodes“ zu, die auf diesen Packungen stehen (Klarschrift unter dem Barcode, z. B. „(01) 0088…“, vergleichen).
+Jeder Code gehört zu höchstens einer Gruppe. Codes, die du keiner Packung zuordnen kannst, weglassen.
+
+Gelesene Barcodes (Code | Anzahl):
+${kisten.map((k) => `${k.key} | ${k.anzahl}`).join("\n") || "(keine)"}
 
 Katalog (ID | Hersteller | Bezeichnung | Größe | REF):
 ${liste || "(leer)"}`;
@@ -156,33 +163,51 @@ ${liste || "(leer)"}`;
 }
 
 // ------------------------------------------------------------------ Zusammenführen
-// Ergebnis-Zeilen: { artikel | null, neu: {...}, barcode, ki, menge, gtin }
+// Ergebnis-Zeilen: { artikel | null, neu: {...}, barcode, ki, menge, gtin, ignorieren }
+// Mit KI: Die KI-Gruppen sind maßgeblich (sie zählen Packungen, nicht Codes); die gelesenen Barcodes
+// werden den KI-Gruppen zugeordnet. Übrig gebliebene unbekannte Codes werden zum Ignorieren vorgeschlagen.
 export function zusammenfuehren(kisten, ki, katalog) {
-  const zeilen = [];
+  const norm = (r) => String(r || "").replace(/[\s.\-/]/g, "").toUpperCase();
   const finde = (gtin, ref) =>
     (gtin && katalog.find((a) => a.GTIN && a.GTIN === gtin)) ||
-    (ref && katalog.find((a) => a.REF && a.REF.replace(/[\s.\-/]/g, "").toUpperCase() === String(ref).replace(/[\s.\-/]/g, "").toUpperCase()));
+    (ref && katalog.find((a) => a.REF && norm(a.REF) === norm(ref))) || null;
 
+  let zeilen = [];
   for (const k of kisten) {
     const art = finde(k.gtin, k.ref);
     const z = art && zeilen.find((x) => x.artikel?.ID === art.ID);
-    if (z) { z.barcode += k.anzahl; continue; }
-    zeilen.push({ artikel: art || null, gtin: k.gtin, neu: art ? null : { REF: k.ref || "", GTIN: k.gtin }, barcode: k.anzahl, ki: null });
+    if (z) { z.barcode += k.anzahl; z.keys.push(k.key); continue; }
+    zeilen.push({ artikel: art, keys: [k.key], gtin: k.gtin, neu: art ? null : { REF: k.ref || "", GTIN: k.gtin }, barcode: k.anzahl, ki: null });
   }
+
   for (const p of ki?.positionen || []) {
-    let art = katalog.find((a) => a.ID === p.artikel_id) || finde("", p.ref);
-    let z = art ? zeilen.find((x) => x.artikel?.ID === art.ID) : null;
-    // KI-Gruppe ohne Katalogtreffer: einer unbekannten Barcode-Gruppe mit gleicher REF zuordnen
-    if (!z && !art) z = zeilen.find((x) => !x.artikel && x.neu?.REF && x.neu.REF === p.ref);
-    if (z) {
-      z.ki = (z.ki || 0) + p.anzahl;
-      if (z.neu) Object.assign(z.neu, { Hersteller: z.neu.Hersteller || p.hersteller, Bezeichnung: z.neu.Bezeichnung || p.bezeichnung, "Größe": z.neu["Größe"] || p.groesse, REF: z.neu.REF || p.ref });
-      z.sicherheit = p.sicherheit;
-    } else {
-      zeilen.push({ artikel: art || null, gtin: "", neu: art ? null : { Hersteller: p.hersteller, Bezeichnung: p.bezeichnung, "Größe": p.groesse, REF: p.ref, GTIN: "" }, barcode: 0, ki: p.anzahl, sicherheit: p.sicherheit });
+    const art = katalog.find((a) => a.ID === p.artikel_id) || finde("", p.ref);
+    const codes = new Set((p.codes || []).map((c) => String(c).trim()));
+    // alle Barcode-Zeilen dieser Gruppe: per zugeordnetem Code, Artikel oder gleicher REF
+    const passend = zeilen.filter((z) => z.ki === null && (
+      z.keys.some((k) => codes.has(k) || codes.has(k.replace(/^REF:/, ""))) ||
+      (art && z.artikel?.ID === art.ID) ||
+      (!z.artikel && p.ref && z.neu?.REF && norm(z.neu.REF) === norm(p.ref))));
+    const haupt = passend.find((z) => z.artikel) || passend[0] ||
+      { artikel: null, keys: [], gtin: "", neu: { REF: "", GTIN: "" }, barcode: 0, ki: null };
+    if (!passend.length) zeilen.push(haupt);
+    for (const z of passend) if (z !== haupt) { haupt.barcode += z.barcode; haupt.keys.push(...z.keys); if (!haupt.gtin) haupt.gtin = z.gtin; }
+    zeilen = zeilen.filter((z) => z === haupt || !passend.includes(z));
+    if (!haupt.artikel && art) { haupt.artikel = art; haupt.neu = null; }
+    if (!haupt.artikel) {
+      haupt.neu = { ...haupt.neu, Hersteller: p.hersteller, Bezeichnung: p.bezeichnung, "Größe": p.groesse, REF: p.ref || haupt.neu?.REF || "", GTIN: haupt.gtin || "" };
     }
+    haupt.ki = (haupt.ki || 0) + p.anzahl;
+    haupt.sicherheit = p.sicherheit;
   }
-  // Vorschlag: höhere Zahl aus Barcode und KI (ein nicht lesbarer Code soll keine Kiste "verschlucken")
-  zeilen.forEach((z) => (z.menge = Math.max(z.barcode, z.ki ?? 0)));
-  return zeilen;
+
+  for (const z of zeilen) {
+    // Menge: mit KI die gezählten Packungen, sonst Barcodes
+    z.menge = z.ki !== null ? z.ki : z.barcode;
+    // mit KI: nicht zugeordnete, unbekannte Codes vermutlich Zweit-Codes derselben Packungen
+    z.ignorieren = !!ki && z.ki === null && !z.artikel;
+  }
+  // Reihenfolge: KI-Gruppen, dann bekannte Artikel, dann Übriges
+  const rang = (z) => (z.ki !== null ? 0 : z.artikel ? 1 : 2);
+  return zeilen.sort((a, b) => rang(a) - rang(b));
 }

@@ -256,9 +256,14 @@ table.stamm button { min-height: 40px; min-width: 40px; padding: 0; font-size: 1
 .alert.gruen { background: var(--gruen-bg); color: var(--gruen-text); }
 .bildwrap { position: relative; display: inline-block; max-width: 100%; }
 .bildwrap canvas { max-width: 100%; max-height: 420px; border-radius: 10px; display: block; }
-.erg td input, .erg td select { min-height: 44px; }
+table.erg select { width: 100%; min-width: 0; min-height: 40px; padding: 6px 6px; font-size: 15px; }
+table.erg input:disabled { background: transparent; border-color: transparent; color: var(--text); opacity: 1; -webkit-text-fill-color: var(--text); }
+table.erg tr.ignoriert td:not(:nth-child(2)) { opacity: .45; }
+table.erg td.erkannt { white-space: normal; }
+table.erg td.erkannt .badge { margin: 1px 2px 1px 0; }
+.badge.ki { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
 .erg td.zahl { text-align: center; font-weight: 700; font-size: 17px; }
-.erg input.menge { width: 84px; text-align: center; font-size: 20px; font-weight: 700; }
+table.erg input.menge { text-align: center; font-size: 17px; font-weight: 700; }
 .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: var(--fill); }
 .badge.neu { background: var(--gelb-bg); color: var(--gelb-text); }
 .banner { background: var(--gelb-bg); color: var(--gelb-text); padding: 8px 16px; text-align: center; font-size: 13px; font-weight: 600; }

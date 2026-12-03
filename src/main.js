@@ -564,7 +564,7 @@ async function viewFoto(_m, q) {
       let ki = null, kiFehler = "";
       if (kiKey()) {
         status(`${kisten.reduce((n, k) => n + k.anzahl, 0)} Barcodes gefunden – KI zählt die Kisten …`);
-        try { ki = await kiZaehlen(canvas, katalog, kiKey(), CFG.kiModell); } catch (e) { kiFehler = e.message; }
+        try { ki = await kiZaehlen(canvas, katalog, kiKey(), CFG.kiModell, kisten); } catch (e) { kiFehler = e.message; }
       }
       const zeilen = zusammenfuehren(kisten, ki, katalog);
       zeigeErgebnis(canvas, funde, zeilen, ki, kiFehler);
@@ -592,50 +592,55 @@ async function viewFoto(_m, q) {
     g.lineWidth = 4;
     for (const z of funde) {
       g.strokeStyle = "#1e9e4a";
-      g.beginPath(); g.arc(z.x * f, z.y * f, Math.max(14, z.r * f * 1.2), 0, 7); g.stroke();
+      g.beginPath(); g.arc(z.x * f, z.y * f, Math.min(40, Math.max(14, z.r * f * 1.2)), 0, 7); g.stroke();
     }
     const summeB = zeilen.reduce((n, z) => n + z.barcode, 0);
-    const optionen = (sel) => `<option value="">➕ als neuen Artikel anlegen</option>` +
-      artikel.map((a) => `<option value="${esc(a.ID)}" ${sel === a.ID ? "selected" : ""}>${esc(a.Schrank)} · ${esc(a.Hersteller)} ${esc(artName(a))}${a.REF ? " (REF " + esc(a.REF) + ")" : ""}</option>`).join("");
+    const anzIgn = zeilen.filter((z) => z.ignorieren).length;
+    const optionen = (z) => `<option value="">＋ Neu anlegen</option><option value="__ign" ${z.ignorieren ? "selected" : ""}>Ignorieren</option>
+      <optgroup label="Vorhandener Artikel">` +
+      artikel.map((a) => `<option value="${esc(a.ID)}" ${!z.ignorieren && z.artikel?.ID === a.ID ? "selected" : ""}>${esc(a.Hersteller)} ${esc(artName(a))}${a.REF ? " · REF " + esc(a.REF) : ""} · ${esc(a.Schrank)}</option>`).join("") + `</optgroup>`;
+    // Spalten wie in den Stammdaten (Breiten in %)
+    const SP = [["Erkannt", 9], ["Zuordnung", 19], ["Hersteller", 10], ["Bezeichnung *", 17], ["Größe", 9], ["REF", 9], ["Kategorie", 11], ["Soll", 6],
+      [modus === "inventur" ? "Gezählt" : "Menge", 7], ...(modus === "inventur" ? [["Ist bisher", 6]] : [])];
+    const summeSp = SP.reduce((n, [, w]) => n + w, 0);
+    const FELDER = ["Hersteller", "Bezeichnung", "Größe", "REF", "Kategorie", "Soll"];
+    const werte = (z, a) => a ? { Hersteller: a.Hersteller, Bezeichnung: a.Bezeichnung, "Größe": a["Größe"], REF: a.REF, Kategorie: a.Kategorie, Soll: a.Soll }
+      : { ...z.neu, Kategorie: z.neu?.Kategorie || "", Soll: z.neu?.Soll ?? Math.max(1, z.menge) };
 
     erg.innerHTML = `
       <div class="card" style="margin-top:14px">
         <div class="row" style="align-items:flex-start;gap:18px">
           <div class="bildwrap" id="pv"></div>
-          <div>
-            <div><span class="quelle">${summeB} Barcodes gelesen</span>
-              ${ki ? `<span class="quelle">KI: ${ki.kisten_gesamt} Kisten erkannt</span>` : ""}</div>
+          <div style="flex:1;min-width:240px">
+            <div class="row" style="gap:6px">${ki ? `<span class="quelle">KI: ${ki.kisten_gesamt} Kisten</span>` : ""}<span class="quelle">${summeB} Codes gelesen</span></div>
             ${ki?.hinweis ? `<div class="muted small" style="margin-top:6px">${esc(ki.hinweis)}</div>` : ""}
             ${kiFehler ? `<div class="alert gelb small">KI nicht verfügbar: ${esc(kiFehler)}</div>` : ""}
-            ${ki && ki.kisten_gesamt !== summeB ? `<div class="alert gelb small">Barcode-Zahl und KI-Zählung weichen ab – bitte Mengen prüfen.</div>` : ""}
+            ${anzIgn ? `<div class="muted small" style="margin-top:6px">${anzIgn} Code(s) konnte die KI keiner Kiste zuordnen – vermutlich Zweit-Codes derselben Packungen. Sie stehen unten auf „Ignorieren“.</div>` : ""}
+            ${!ki && zeilen.length ? `<div class="muted small" style="margin-top:6px">Auf einer Packung stehen oft mehrere Codes. Ohne KI bitte Mengen und doppelte Zeilen prüfen (doppelte auf „Ignorieren“ stellen).</div>` : ""}
             ${!zeilen.length ? `<div class="alert rot">Nichts erkannt. Näher heran, ohne Spiegelung, Barcodes scharf fotografieren.</div>` : ""}
           </div>
         </div>
         ${zeilen.length ? `
         <h2>Bitte prüfen</h2>
-        <div class="tablewrap erg"><table>
-          <tr><th>Artikel</th><th>Barcode</th>${ki ? "<th>KI</th>" : ""}<th>${modus === "inventur" ? "Gezählt" : "Menge"}</th>${modus === "inventur" ? "<th>Ist bisher</th>" : ""}</tr>
-          ${zeilen.map((z, i) => `
-            <tr data-i="${i}">
-              <td style="min-width:320px">
-                <select class="art">${optionen(z.artikel?.ID)}</select>
-                ${z.artikel && z.artikel.Schrank !== $schrank.value ? `<div class="alert gelb small">Artikel ist dem Schrank „${esc(z.artikel.Schrank)}“ zugeordnet.</div>` : ""}
-                <div class="neu form" style="margin-top:8px;${z.artikel ? "display:none" : ""}">
-                  <div><label>Bezeichnung *</label><input data-f="Bezeichnung" value="${esc(z.neu?.Bezeichnung)}"></div>
-                  <div><label>Größe</label><input data-f="Größe" value="${esc(z.neu?.["Größe"])}"></div>
-                  <div><label>Hersteller</label><input data-f="Hersteller" value="${esc(z.neu?.Hersteller)}"></div>
-                  <div><label>REF</label><input data-f="REF" value="${esc(z.neu?.REF)}"></div>
-                  <div><label>Kategorie</label><input data-f="Kategorie" placeholder="Gruppe im Schrank"></div>
-                  <div><label>Soll</label><input data-f="Soll" type="number" min="0" value="${Math.max(1, z.menge)}"></div>
-                  ${z.gtin ? `<div class="small muted">GTIN ${esc(z.gtin)} wird gespeichert – beim nächsten Foto automatisch erkannt.</div>` : ""}
-                </div>
-                ${z.sicherheit && z.sicherheit !== "hoch" ? `<span class="badge neu">KI-Sicherheit ${esc(z.sicherheit)}</span>` : ""}
-              </td>
-              <td class="zahl">${z.barcode}</td>${ki ? `<td class="zahl">${z.ki ?? "–"}</td>` : ""}
-              <td><input class="menge" type="number" min="0" inputmode="numeric" value="${z.menge}"></td>
+        <div class="tablewrap"><table class="stamm erg">
+          <colgroup>${SP.map(([, w]) => `<col style="width:${(w * 100 / summeSp).toFixed(2)}%">`).join("")}</colgroup>
+          <tr>${SP.map(([t]) => `<th>${t}</th>`).join("")}</tr>
+          ${zeilen.map((z, i) => {
+            const w = werte(z, z.ignorieren ? null : z.artikel);
+            const fest = !!z.artikel && !z.ignorieren;
+            return `
+            <tr data-i="${i}" class="${z.ignorieren ? "ignoriert" : ""}">
+              <td class="erkannt">${z.ki !== null ? `<span class="badge ki">KI ${z.ki}</span>` : ""}${z.barcode ? `<span class="badge">Code ${z.barcode}</span>` : ""}
+                ${z.sicherheit && z.sicherheit !== "hoch" ? `<span class="badge neu">unsicher</span>` : ""}</td>
+              <td><select class="art" aria-label="Zuordnung">${optionen(z)}</select>
+                ${z.artikel && !z.ignorieren && z.artikel.Schrank !== $schrank.value ? `<div class="small" style="color:var(--gelb-text)">liegt in „${esc(z.artikel.Schrank)}“</div>` : ""}</td>
+              ${FELDER.map((f) => `<td><input data-f="${f}" value="${esc(w[f])}" title="${esc(w[f])}" ${f === "Soll" ? 'type="number" min="0" inputmode="numeric"' : ""} ${fest || z.ignorieren ? "disabled" : ""}></td>`).join("")}
+              <td><input class="menge" type="number" min="0" inputmode="numeric" value="${z.menge}" ${z.ignorieren ? "disabled" : ""} aria-label="Menge"></td>
               ${modus === "inventur" ? `<td class="zahl">${z.artikel ? z.artikel.Ist : "–"}</td>` : ""}
-            </tr>`).join("")}
+            </tr>`;
+          }).join("")}
         </table></div>
+        ${zeilen.some((z) => z.gtin) ? `<p class="muted small">Die gelesenen Codes werden beim neuen bzw. zugeordneten Artikel gespeichert – beim nächsten Foto wird er automatisch erkannt.</p>` : ""}
         <div class="row" style="margin-top:16px">
           <button class="big" id="buchen">${modus === "eingang" ? "Lieferung einbuchen" : modus === "entnahme" ? "Entnahme buchen" : "Inventur übernehmen"}</button>
           <button class="ghost" id="verwerfen">Verwerfen</button>
@@ -643,8 +648,15 @@ async function viewFoto(_m, q) {
       </div>`;
     document.getElementById("pv").appendChild(pv);
     erg.querySelectorAll("tr[data-i]").forEach((tr) => {
+      const z = zeilen[+tr.dataset.i];
       const sel = tr.querySelector(".art");
-      sel.onchange = () => (tr.querySelector(".neu").style.display = sel.value ? "none" : "");
+      sel.onchange = () => {
+        const v = sel.value, ign = v === "__ign", a = artikel.find((x) => x.ID === v);
+        const w = werte(z, a);
+        tr.classList.toggle("ignoriert", ign);
+        tr.querySelectorAll("[data-f]").forEach((inp) => { inp.value = w[inp.dataset.f] ?? ""; inp.disabled = ign || !!a; });
+        tr.querySelector(".menge").disabled = ign;
+      };
     });
     document.getElementById("verwerfen")?.addEventListener("click", () => (erg.innerHTML = ""));
     document.getElementById("buchen")?.addEventListener("click", async (ev) => {
@@ -653,8 +665,8 @@ async function viewFoto(_m, q) {
         // Erst alles prüfen, dann schreiben (keine halb angelegten Artikel)
         for (const tr of erg.querySelectorAll("tr[data-i]")) {
           const menge = +tr.querySelector(".menge").value || 0;
-          if (!tr.querySelector(".art").value && menge && !tr.querySelector('.neu [data-f="Bezeichnung"]').value.trim()) {
-            tr.querySelector('.neu [data-f="Bezeichnung"]').focus();
+          if (!tr.querySelector(".art").value && menge && !tr.querySelector('[data-f="Bezeichnung"]').value.trim()) {
+            tr.querySelector('[data-f="Bezeichnung"]').focus();
             throw new Error("Bei neuen Artikeln fehlt die Bezeichnung");
           }
         }
@@ -665,9 +677,10 @@ async function viewFoto(_m, q) {
           const z = zeilen[+tr.dataset.i];
           const menge = +tr.querySelector(".menge").value || 0;
           let id = tr.querySelector(".art").value;
+          if (id === "__ign") continue;
           if (!id) {
             if (!menge) continue;
-            const w = Object.fromEntries([...tr.querySelectorAll(".neu [data-f]")].map((i) => [i.dataset.f, i.value.trim()]));
+            const w = Object.fromEntries([...tr.querySelectorAll("[data-f]")].map((i) => [i.dataset.f, i.value.trim()]));
             id = await store.neuerArtikel({ ...w, Schrank: ziel, GTIN: z.gtin || "", Soll: +w.Soll || 0, Mindest: 1 });
           } else if (z.gtin) {
             const a = artikel.find((x) => x.ID === id);
