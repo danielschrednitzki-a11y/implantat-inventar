@@ -15,6 +15,9 @@ create table if not exists public.artikel (
   soll        integer not null default 0 check (soll >= 0),
   mindest     integer not null default 1 check (mindest >= 0),
   aktiv       boolean not null default true,
+  fach        integer,           -- Reihenfolge im Schrank (Schrankansicht)
+  kachel_x    integer,           -- Position in der Kachelansicht
+  kachel_y    integer,
   erstellt    timestamptz not null default now()
 );
 create index if not exists artikel_gtin on public.artikel (gtin) where gtin <> '';
@@ -32,8 +35,13 @@ create table if not exists public.buchungen (
 );
 create index if not exists buchungen_artikel on public.buchungen (artikel_id);
 
+alter table public.artikel add column if not exists fach     integer;
+alter table public.artikel add column if not exists kachel_x integer;
+alter table public.artikel add column if not exists kachel_y integer;
+
 -- ---------------------------------------------------------------- Bestand mit Ampel
-create or replace view public.bestand with (security_invoker = true) as
+drop view if exists public.bestand;
+create view public.bestand with (security_invoker = true) as
 select a.*,
        coalesce(b.ist, 0)::int as ist,
        case when coalesce(b.ist, 0) >= a.soll then 'grün'

@@ -1,4 +1,4 @@
-// Implantat-Inventar – Oberfläche (läuft komplett im Browser, Daten in Excel/Office 365)
+// Implantat-Inventar – Oberfläche (läuft komplett im Browser; Daten in Supabase, alternativ Excel/Demo)
 import { ExcelStore, DemoStore, ampel } from "./store.js";
 import { SupabaseStore } from "./supabase-store.js";
 import { ladeBild, leseAlleCodes, zaehleKisten, kiZaehlen, zusammenfuehren } from "./scan.js";
@@ -20,28 +20,38 @@ const ls = {
 const benutzer = () => ls.get("benutzer");
 const kiKey = () => ls.get("ki_key");
 
-function toast(msg, err = false) {
+function toast(msg, err = false, aktion = null) {
   const t = document.getElementById("toast");
-  t.textContent = msg;
-  t.className = "show" + (err ? " err" : "");
+  t.innerHTML = `<span>${esc(msg)}</span>${aktion ? `<button type="button">${esc(aktion.text)}</button>` : ""}`;
+  if (aktion) t.querySelector("button").onclick = () => { t.className = ""; aktion.fn(); };
+  t.className = "show" + (err ? " err" : "") + (aktion ? " aktion" : "");
   clearTimeout(t._h);
-  t._h = setTimeout(() => (t.className = ""), err ? 5000 : 2500);
+  t._h = setTimeout(() => (t.className = ""), err ? 5000 : aktion ? 7000 : 2500);
 }
-// Eigene Dialoge statt confirm()/prompt() (funktionieren auch in eingebetteten/gesperrten Browsern)
-function dialog(text, { eingabe = null, ok = "OK", abbrechen = "Abbrechen" } = {}) {
+// Eigene Dialoge statt confirm()/prompt() (funktionieren auch in eingebetteten/gesperrten Browsern).
+// Aufbau wie ein iOS-Hinweis: Titel, Text, optional Liste/Eingabe, „Abbrechen“ links, Aktion rechts.
+function dialog(text, { eingabe = null, ok = "OK", abbrechen = "Abbrechen", liste = null, knoepfe = null } = {}) {
   return new Promise((resolve) => {
+    const [titel, ...rest] = String(text).split("\n");
     const d = document.createElement("div");
     d.className = "dlg";
-    d.innerHTML = `<form class="card dlg-box"><div class="dlg-text">${esc(text).replace(/\n/g, "<br>")}</div>
-      ${eingabe !== null ? `<input id="dlgInput" value="${esc(eingabe)}" autocomplete="off">` : ""}
-      <div class="row" style="justify-content:flex-end;margin-top:14px">
-        <button type="button" class="ghost" data-x>${esc(abbrechen)}</button><button type="submit">${esc(ok)}</button></div></form>`;
-    const zu = (wert) => { d.remove(); resolve(wert); };
+    d.innerHTML = `<form class="dlg-box" role="alertdialog" aria-modal="true" aria-labelledby="dlgT">
+      <div class="dlg-inhalt"><div class="dlg-titel" id="dlgT">${esc(titel)}</div>
+      ${rest.length ? `<div class="dlg-text">${esc(rest.join("\n")).replace(/\n/g, "<br>")}</div>` : ""}
+      ${liste ? `<ul class="dlg-liste">${liste.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
+      ${eingabe !== null ? `<input id="dlgInput" value="${esc(eingabe)}" autocomplete="off">` : ""}</div>
+      ${knoepfe ? `<div class="dlg-knoepfe senkrecht">${knoepfe.map((k, i) => `<button type="button" data-k="${i}">${esc(k)}</button>`).join("")}<button type="button" data-x class="abbr">${esc(abbrechen)}</button></div>`
+        : `<div class="dlg-knoepfe"><button type="button" data-x>${esc(abbrechen)}</button><button type="submit" class="standard">${esc(ok)}</button></div>`}</form>`;
+    const taste = (e) => e.key === "Escape" && nein();
+    const zu = (wert) => { d.remove(); document.removeEventListener("keydown", taste); resolve(wert); };
+    const nein = () => zu(knoepfe || eingabe !== null ? null : false);
+    document.addEventListener("keydown", taste);
     d.querySelector("form").onsubmit = (e) => { e.preventDefault(); zu(eingabe !== null ? d.querySelector("input").value.trim() : true); };
-    d.querySelector("[data-x]").onclick = () => zu(eingabe !== null ? null : false);
-    d.onclick = (e) => { if (e.target === d) zu(eingabe !== null ? null : false); };
+    d.querySelector("[data-x]").onclick = nein;
+    d.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => zu(+b.dataset.k)));
+    d.onclick = (e) => { if (e.target === d) nein(); };
     document.body.appendChild(d);
-    (d.querySelector("input") || d.querySelector("[type=submit]")).focus();
+    (d.querySelector("input") || d.querySelector("[type=submit]") || d.querySelector("button")).focus();
   });
 }
 
@@ -57,7 +67,7 @@ const artName = (a) => `${a.Bezeichnung} ${a["Größe"] || ""}`.trim();
 // ------------------------------------------------------------------ Router
 const routes = [
   [/^\/$/, viewUebersicht, "uebersicht"],
-  [/^\/schrank\/(.+)$/, viewSchrank, "uebersicht"],
+  [/^\/schrank\/(.+)$/, viewUebersicht, "uebersicht"],
   [/^\/foto$/, viewFoto, "foto"],
   [/^\/protokoll$/, viewProtokoll, "protokoll"],
   [/^\/einstellungen$/, viewEinstellungen, "einstellungen"],
@@ -66,6 +76,7 @@ const routes = [
 async function route() {
   clearInterval(timer);
   neuZeichnen = null;
+  document.body.classList.remove("mit-leiste");
   const { path, q } = params();
   document.body.classList.toggle("kiosk", q.get("kiosk") === "1");
   for (const [re, fn, nav] of routes) {
@@ -84,91 +95,374 @@ const autoRefresh = (fn, sek) => {
   timer = setInterval(() => !document.hidden && fn().catch(() => {}), sek * 1000);
 };
 
-// ------------------------------------------------------------------ Übersicht
-async function viewUebersicht() {
-  const render = async () => {
-    const artikel = await store.artikel();
-    const schraenke = schraenkeAus(artikel);
-    const ges = zaehle(artikel);
-    $app.innerHTML = `
-      <h1>Übersicht ${pills(ges)} <button class="ghost" id="export" style="margin-left:auto">Bestellliste (CSV)</button></h1>
-      ${artikel.length ? "" : `<div class="card">Noch keine Artikel. Unter <a href="#/stammdaten">Stammdaten</a> anlegen bzw. eine Liste importieren – oder per Foto-Erfassung aufnehmen.</div>`}
-      <div class="grid">${schraenke.map((s) => {
-        const liste = artikel.filter((a) => (a.Schrank || "(ohne Schrank)") === s);
-        const z = zaehle(liste);
-        const fehlend = liste.reduce((n, a) => n + Math.max(0, a.Soll - a.Ist), 0);
-        return `<a class="card schrank ${z.rot ? "rot" : z.gelb ? "gelb" : "gruen"}" href="#/schrank/${encodeURIComponent(s)}">
-          <h3>${esc(s)}</h3><div class="muted small">${liste.length} Positionen · ${fehlend} Stück fehlen zum Soll</div>
-          <div class="zaehler">${pills(z)}</div></a>`;
-      }).join("")}</div>
-      ${ges.rot + ges.gelb ? `<h2>Nachbestellen</h2><div class="tablewrap"><table>
-        <tr><th></th><th>Schrank</th><th>Artikel</th><th>REF</th><th>Ist / Soll</th><th>Fehlend</th></tr>
-        ${artikel.filter((a) => a.Status !== "grün").sort((a, b) => (a.Status === "rot" ? -1 : 1) - (b.Status === "rot" ? -1 : 1)).map((a) => `
-          <tr><td><span class="dot ${FARBE[a.Status]}"></span></td><td>${esc(a.Schrank)}</td><td>${esc(a.Hersteller)} ${esc(artName(a))}</td>
-          <td>${esc(a.REF)}</td><td>${a.Ist} / ${a.Soll}</td><td><b>${Math.max(0, a.Soll - a.Ist)}</b></td></tr>`).join("")}
-      </table></div>` : ""}`;
-    document.getElementById("export").onclick = () => csvHerunterladen("bestellliste.csv",
-      [["Schrank", "Kategorie", "Hersteller", "Bezeichnung", "Größe", "REF", "GTIN", "Soll", "Ist", "Fehlend", "Status"],
-       ...artikel.filter((a) => a.Ist < a.Soll).map((a) => [a.Schrank, a.Kategorie, a.Hersteller, a.Bezeichnung, a["Größe"], a.REF, a.GTIN, a.Soll, a.Ist, a.Soll - a.Ist, a.Status])]);
-  };
-  await render();
-  autoRefresh(render, 60);
-}
+// ------------------------------------------------------------------ Übersicht: Liste · Schränke · Kacheln
+// Antippen markiert Artikel (grau), „Herausnehmen“/„Hineinlegen“ bucht je 1 Stück.
+// „Bearbeiten“: Schubkästen zwischen Schränken bzw. Kacheln im Raster verschieben.
+const auswahl = new Set();
+let bearbeiten = false;
+let ziehtGerade = false;
+const ANSICHTEN = { liste: "Liste", schraenke: "Schränke", kacheln: "Kacheln" };
+const KACHEL_SPALTEN = 6;
+const sortFach = (a, b) => (a.Fach ?? 1e9) - (b.Fach ?? 1e9);
+const statusText = (a) => `${TEXT[a.Status]}, ${a.Ist} von ${a.Soll}`;
 
-// ------------------------------------------------------------------ Schrank (Soll/Ist-Kacheln)
-async function viewSchrank(m, q) {
-  const name = decodeURIComponent(m[1]);
-  const kiosk = q.get("kiosk") === "1";
+async function viewUebersicht(m, q) {
+  const fest = m?.[1] ? decodeURIComponent(m[1]) : null; // Schrank-Seite bzw. Kiosk am Schrank
+  const kiosk = q?.get("kiosk") === "1";
+  let artikel = [];
+  let suche = "";
+  bearbeiten = false;
+  const ansicht = () => ls.get("ansicht", "liste");
   const zurueck = encodeURIComponent(location.hash);
-  const render = async () => {
-    const liste = (await store.artikel()).filter((a) => (a.Schrank || "(ohne Schrank)") === name);
-    const filter = ls.get("filter_" + name, "alle");
-    const sicht = filter === "alle" ? liste : liste.filter((a) => a.Status !== "grün");
-    const gruppen = {};
-    sicht.forEach((a) => (gruppen[a.Kategorie || a.Bezeichnung] ||= []).push(a));
-    $app.innerHTML = `
-      <h1>${kiosk ? "" : `<a href="#/" class="btn ghost">‹</a>`} ${esc(name)} ${pills(zaehle(liste))}</h1>
-      <div class="row" style="margin-bottom:12px">
-        <a class="btn" href="#/foto?modus=eingang&schrank=${encodeURIComponent(name)}&zurueck=${zurueck}${kiosk ? "&kiosk=1" : ""}">📷 Eingang</a>
-        <a class="btn" href="#/foto?modus=entnahme&schrank=${encodeURIComponent(name)}&zurueck=${zurueck}${kiosk ? "&kiosk=1" : ""}">📷 Entnahme</a>
-        <a class="btn ghost" href="#/foto?modus=inventur&schrank=${encodeURIComponent(name)}&zurueck=${zurueck}${kiosk ? "&kiosk=1" : ""}">Inventur</a>
-        <select id="filter" style="width:auto">
-          <option value="alle" ${filter === "alle" ? "selected" : ""}>Alle anzeigen</option>
-          <option value="probleme" ${filter !== "alle" ? "selected" : ""}>Nur fehlend / knapp</option>
-        </select>
-        ${kiosk ? "" : `<a class="btn ghost" href="#/schrank/${encodeURIComponent(name)}?kiosk=1">Kiosk-Modus</a>`}
-        <span class="muted small" style="margin-left:auto">Stand ${new Date().toLocaleTimeString("de-DE")}</span>
-      </div>
-      <div class="legende"><span class="l-rot">fehlt (unter Mindestbestand)</span><span class="l-gelb">knapp (unter Soll)</span><span class="l-gruen">Soll erfüllt</span></div>
-      ${Object.entries(gruppen).map(([g, l]) => `<h2>${esc(g)}</h2><div class="tiles">${l.map((a) => `
-        <div class="tile ${FARBE[a.Status]}">
-          <div class="hersteller">${esc(a.Hersteller)}${a.REF ? " · REF " + esc(a.REF) : ""}</div>
-          ${a.Kategorie ? `<div class="name">${esc(a.Bezeichnung)}</div>` : ""}
-          <div class="groesse">${esc(a["Größe"] || (a.Kategorie ? "" : a.Bezeichnung))}</div>
-          <div class="zahlen"><span class="ist">${a.Ist}</span><span class="soll">/ ${a.Soll}</span><span class="muted small">${TEXT[a.Status]}</span></div>
-          <div class="aktion">
-            <button class="ghost" data-delta="-1" data-id="${esc(a.ID)}" ${a.Ist > 0 ? "" : "disabled"} title="1 entnehmen">−</button>
-            <button class="ghost" data-delta="1" data-id="${esc(a.ID)}" title="1 einbuchen">+</button>
-          </div>
-        </div>`).join("")}</div>`).join("") || `<div class="card muted">${filter !== "alle" ? "Alles aufgefüllt 👍" : "Keine Artikel in diesem Schrank."}</div>`}`;
-    document.getElementById("filter").onchange = (e) => { ls.set("filter_" + name, e.target.value); render(); };
-    $app.querySelectorAll("[data-delta]").forEach((b) => (b.onclick = async () => {
-      const a = liste.find((x) => x.ID === b.dataset.id);
-      const d = +b.dataset.delta;
-      if (!(await dialog(`${d > 0 ? "1 Stück einbuchen" : "1 Stück entnehmen"}:\n${a.Hersteller} ${artName(a)}`, { ok: d > 0 ? "Einbuchen" : "Entnehmen" }))) return;
-      b.disabled = true;
-      try {
-        await store.buchen([{ ArtikelID: a.ID, Menge: d, Art: d > 0 ? "Eingang" : "Entnahme", Info: "manuell am Schrank" }]);
-        toast(d > 0 ? "Eingang gebucht" : "Entnahme gebucht");
-        await render();
-      } catch (e) { toast(e.message, true); b.disabled = false; }
-    }));
+
+  $app.innerHTML = `
+    <div class="kopf">
+      <div><h1>${fest ? `${kiosk ? "" : `<a href="#/" class="zurueck" aria-label="Zurück zur Übersicht">‹</a>`}${esc(fest)}` : "Übersicht"}</h1>
+        <div class="zusammenfassung" id="summe"></div></div>
+      ${fest ? `<a class="btn bordered" href="#/foto?modus=eingang&schrank=${encodeURIComponent(fest)}&zurueck=${zurueck}${kiosk ? "&kiosk=1" : ""}">Lieferung erfassen</a>` : ""}
+    </div>
+    <div class="werkzeuge">
+      <div class="segmented" role="tablist" aria-label="Darstellung" id="ansicht">${Object.entries(ANSICHTEN).map(([k, t]) =>
+        `<button type="button" role="tab" data-a="${k}">${t}</button>`).join("")}</div>
+      <input type="search" id="suche" class="suche" placeholder="Suchen" aria-label="Artikel suchen" autocomplete="off">
+      <span class="spacer"></span>
+      ${fest || kiosk ? "" : `<button type="button" class="plain" id="export">Bestellliste</button>`}
+      ${kiosk ? "" : `<button type="button" class="plain" id="bearbeiten">Bearbeiten</button>`}
+    </div>
+    <div id="hinweis"></div>
+    <div id="inhalt"></div>
+    <div class="aktionsleiste" id="leiste" role="toolbar" aria-label="Markierte Artikel">
+      <button type="button" class="plain klein" id="aufheben">Auswahl aufheben</button>
+      <span id="anzahl" class="anzahl" aria-live="polite"></span>
+      <button type="button" class="bordered" id="hinein">Hineinlegen</button>
+      <button type="button" class="prominent" id="heraus">Herausnehmen</button>
+    </div>`;
+  document.body.classList.add("mit-leiste");
+
+  const $inhalt = document.getElementById("inhalt");
+  const sichtbar = () => artikel.filter((a) => !fest || (a.Schrank || "(ohne Schrank)") === fest);
+  const passt = (a) => !suche || `${a.Schrank} ${a.Kategorie} ${a.Hersteller} ${a.Bezeichnung} ${a["Größe"]} ${a.REF} ${a.GTIN}`.toLowerCase().includes(suche);
+  const sel = (a) => (auswahl.has(a.ID) ? " markiert" : "");
+  const aria = (a) => `role="checkbox" tabindex="0" aria-checked="${auswahl.has(a.ID)}" aria-label="${esc(a.Hersteller + " " + artName(a) + ", " + statusText(a))}"`;
+
+  // ---------------------------------------------------------------- Darstellungen
+  const zeichneListe = (liste) => {
+    const gruppen = schraenkeAus(liste);
+    const gefiltert = liste.filter(passt);
+    return `${!fest && gruppen.length > 1 ? `<div class="schrank-chips">${gruppen.map((s) => {
+      const l = liste.filter((a) => (a.Schrank || "(ohne Schrank)") === s);
+      return `<a class="chip" href="#/schrank/${encodeURIComponent(s)}"><span class="chip-name">${esc(s)}</span>${pills(zaehle(l))}</a>`;
+    }).join("")}</div>` : ""}
+    ${gruppen.map((s) => {
+      const l = gefiltert.filter((a) => (a.Schrank || "(ohne Schrank)") === s);
+      if (!l.length) return "";
+      return `<section class="gruppe"><h2 class="gruppe-titel">${esc(s)}</h2><div class="liste">${l.map((a) => `
+        <div class="zeile${sel(a)}" data-id="${esc(a.ID)}" ${aria(a)}>
+          <span class="check" aria-hidden="true"></span>
+          <span class="ampel ${FARBE[a.Status]}" aria-hidden="true"></span>
+          <div class="zeile-text"><div class="titel">${esc(artName(a))}</div>
+            <div class="unter">${esc([a.Hersteller, a.REF && "REF " + a.REF, a.Kategorie].filter(Boolean).join(" · "))}</div></div>
+          <div class="menge"><span class="ist">${a.Ist}</span><span class="soll">/ ${a.Soll}</span>
+            <div class="status ${FARBE[a.Status]}">${TEXT[a.Status]}</div></div>
+        </div>`).join("")}</div></section>`;
+    }).join("") || `<div class="leer">${suche ? "Keine Treffer." : "Keine Artikel."}</div>`}`;
   };
-  await render();
-  autoRefresh(render, 30);
+
+  const zeichneSchraenke = (liste) => {
+    const namen = fest ? [fest] : schraenkeAus(liste).sort((a, b) => a.localeCompare(b, "de"));
+    return `<div class="schraenke${bearbeiten ? " bearbeiten" : ""}">${namen.map((s) => {
+      const l = liste.filter((a) => (a.Schrank || "(ohne Schrank)") === s).sort(sortFach);
+      return `<div class="schrank-spalte">
+        <div class="schrank-kopf"><span class="schrank-name">${esc(s)}</span>${pills(zaehle(l))}</div>
+        <div class="korpus" data-drop="${esc(s)}">${l.map((a) => `
+          <div class="fach${sel(a)}${passt(a) ? "" : " gedimmt"}" data-id="${esc(a.ID)}" ${aria(a)}>
+            <span class="check" aria-hidden="true"></span>
+            <span class="ampel ${FARBE[a.Status]}" aria-hidden="true"></span>
+            <span class="fach-name">${esc(artName(a))}</span>
+            <span class="fach-zahl"><b>${a.Ist}</b>/${a.Soll}<small class="status ${FARBE[a.Status]}">${TEXT[a.Status]}</small></span>
+            <span class="griff" aria-hidden="true"></span>
+          </div>`).join("") || `<div class="leer klein">leer</div>`}</div>
+      </div>`;
+    }).join("")}
+    ${bearbeiten && !fest ? `<div class="schrank-spalte"><div class="schrank-kopf"><span class="schrank-name muted">Neuer Schrank</span></div>
+      <div class="korpus neu" data-drop="__neu">Schubkasten hierher ziehen</div></div>` : ""}</div>`;
+  };
+
+  // Kachelpositionen je Schrank: gespeicherte Position, sonst nächste freie Zelle
+  const kachelPos = (l) => {
+    const belegt = new Set(), pos = new Map();
+    for (const a of l) {
+      const k = `${a.KachelX},${a.KachelY}`;
+      if (Number.isInteger(a.KachelX) && Number.isInteger(a.KachelY) && a.KachelX >= 0 && a.KachelX < KACHEL_SPALTEN && a.KachelY >= 0 && !belegt.has(k)) {
+        belegt.add(k); pos.set(a.ID, { x: a.KachelX, y: a.KachelY });
+      }
+    }
+    let i = 0;
+    for (const a of l) {
+      if (pos.has(a.ID)) continue;
+      while (belegt.has(`${i % KACHEL_SPALTEN},${Math.floor(i / KACHEL_SPALTEN)}`)) i++;
+      belegt.add(`${i % KACHEL_SPALTEN},${Math.floor(i / KACHEL_SPALTEN)}`);
+      pos.set(a.ID, { x: i % KACHEL_SPALTEN, y: Math.floor(i / KACHEL_SPALTEN) });
+    }
+    return pos;
+  };
+  const zeichneKacheln = (liste) => {
+    const namen = fest ? [fest] : schraenkeAus(liste);
+    return namen.map((s) => {
+      const l = liste.filter((a) => (a.Schrank || "(ohne Schrank)") === s);
+      const pos = kachelPos(l);
+      const zeilen = Math.max(1, ...[...pos.values()].map((p) => p.y + 1)) + (bearbeiten ? 1 : 0);
+      let zellen = "";
+      if (bearbeiten) for (let y = 0; y < zeilen; y++) for (let x = 0; x < KACHEL_SPALTEN; x++)
+        zellen += `<div class="zelle" data-x="${x}" data-y="${y}" style="grid-column:${x + 1};grid-row:${y + 1}"></div>`;
+      return `<section class="gruppe">${fest ? "" : `<h2 class="gruppe-titel">${esc(s)}</h2>`}
+        <div class="kachelraster${bearbeiten ? " bearbeiten" : ""}" data-schrank="${esc(s)}" style="--spalten:${KACHEL_SPALTEN}">${zellen}${l.map((a) => {
+          const p = pos.get(a.ID);
+          return `<div class="kachel ${FARBE[a.Status]}${sel(a)}${passt(a) ? "" : " gedimmt"}" data-id="${esc(a.ID)}" data-x="${p.x}" data-y="${p.y}"
+            style="grid-column:${p.x + 1};grid-row:${p.y + 1}" ${aria(a)}>
+            <span class="check" aria-hidden="true"></span>
+            <div class="k-hersteller">${esc(a.Hersteller)}</div>
+            <div class="k-name">${esc(a.Kategorie ? a.Bezeichnung : "")}</div>
+            <div class="k-groesse">${esc(a["Größe"] || (a.Kategorie ? "" : a.Bezeichnung))}</div>
+            <div class="k-zahlen"><span class="ist">${a.Ist}</span><span class="soll">/ ${a.Soll}</span></div>
+            <div class="status ${FARBE[a.Status]}"><span class="ampel ${FARBE[a.Status]}" aria-hidden="true"></span>${TEXT[a.Status]}</div>
+          </div>`;
+        }).join("")}</div></section>`;
+    }).join("") || `<div class="leer">Keine Artikel.</div>`;
+  };
+
+  // ---------------------------------------------------------------- Zeichnen
+  const zeichne = () => {
+    const liste = sichtbar();
+    const a = ansicht();
+    for (const id of [...auswahl]) if (!artikel.some((x) => x.ID === id)) auswahl.delete(id);
+    document.getElementById("summe").innerHTML = `${pills(zaehle(liste))}<span class="muted">${liste.length} Artikel · Stand ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</span>`;
+    document.querySelectorAll("#ansicht [data-a]").forEach((b) => { b.setAttribute("aria-selected", b.dataset.a === a); b.classList.toggle("aktiv", b.dataset.a === a); });
+    const $b = document.getElementById("bearbeiten");
+    if ($b) { $b.hidden = a === "liste"; $b.textContent = bearbeiten ? "Fertig" : "Bearbeiten"; $b.className = bearbeiten ? "prominent klein" : "plain"; }
+    document.getElementById("hinweis").innerHTML = bearbeiten
+      ? `<div class="hinweis">${a === "schraenke" ? "Schubkästen ziehen, um sie zu ordnen oder in einen anderen Schrank zu verschieben. Antippen öffnet „Verschieben nach …“." : "Kacheln auf eine freie Stelle ziehen. Auf einer belegten Stelle tauschen die Kacheln den Platz."}
+         ${store.layoutFehlt ? `<br><b>Hinweis:</b> Zum Speichern der Anordnung muss einmalig <code>supabase/layout.sql</code> im Supabase SQL Editor ausgeführt werden.` : ""}</div>`
+      : !artikel.length ? `<div class="card">Noch keine Artikel. Unter <a href="#/stammdaten">Stammdaten</a> anlegen bzw. eine Liste importieren – oder über <a href="#/foto?modus=eingang">Lieferung</a> per Foto aufnehmen.</div>` : "";
+    $inhalt.innerHTML = a === "schraenke" ? zeichneSchraenke(liste) : a === "kacheln" ? zeichneKacheln(liste) : zeichneListe(liste);
+    leiste();
+  };
+  const leiste = () => {
+    const n = auswahl.size;
+    document.getElementById("leiste").classList.toggle("versteckt", bearbeiten);
+    document.getElementById("anzahl").textContent = n ? `${n} markiert` : "Artikel antippen zum Markieren";
+    document.getElementById("heraus").disabled = !n;
+    document.getElementById("hinein").disabled = !n;
+    document.getElementById("aufheben").hidden = !n;
+  };
+  const laden = async () => {
+    if (ziehtGerade) return;
+    artikel = await store.artikel();
+    zeichne();
+  };
+
+  // ---------------------------------------------------------------- Markieren
+  const umschalten = (el) => {
+    const id = el.dataset.id;
+    auswahl.has(id) ? auswahl.delete(id) : auswahl.add(id);
+    el.classList.toggle("markiert", auswahl.has(id));
+    el.setAttribute("aria-checked", auswahl.has(id));
+    leiste();
+  };
+  $inhalt.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-id]");
+    if (!el || bearbeiten) return;
+    umschalten(el);
+  });
+  $inhalt.addEventListener("keydown", (e) => {
+    const el = e.target.closest("[data-id]");
+    if (el && !bearbeiten && (e.key === " " || e.key === "Enter")) { e.preventDefault(); umschalten(el); }
+  });
+  document.getElementById("aufheben").onclick = () => { auswahl.clear(); zeichne(); };
+
+  const markierte = () => [...auswahl].map((id) => artikel.find((a) => a.ID === id)).filter(Boolean);
+  document.getElementById("heraus").onclick = async () => {
+    const liste = markierte();
+    const ohne = liste.filter((a) => a.Ist <= 0);
+    const buchbar = liste.filter((a) => a.Ist > 0);
+    if (!buchbar.length) return toast("Kein Bestand vorhanden – nichts herausgenommen", true);
+    try {
+      await store.buchen(buchbar.map((a) => ({ ArtikelID: a.ID, Menge: -1, Art: "Entnahme", Info: "Übersicht" })));
+      auswahl.clear();
+      await laden();
+      toast(`${buchbar.length} Artikel herausgenommen${ohne.length ? ` · ${ohne.length} ohne Bestand übersprungen` : ""}`, false, {
+        text: "Widerrufen",
+        fn: async () => {
+          try {
+            await store.buchen(buchbar.map((a) => ({ ArtikelID: a.ID, Menge: 1, Art: "Korrektur", Info: "Entnahme widerrufen" })));
+            await laden(); toast("Entnahme widerrufen");
+          } catch (e) { toast(e.message, true); }
+        },
+      });
+    } catch (e) { toast(e.message, true); }
+  };
+  document.getElementById("hinein").onclick = async () => {
+    const liste = markierte();
+    if (!(await dialog("Haben Sie wirklich diese Artikel hineingelegt?\nJe 1 Stück wird dem Bestand zugebucht.", {
+      liste: liste.map((a) => `${artName(a)} – ${a.Schrank}`), ok: "Hineinlegen" }))) return;
+    try {
+      await store.buchen(liste.map((a) => ({ ArtikelID: a.ID, Menge: 1, Art: "Eingang", Info: "Übersicht" })));
+      auswahl.clear();
+      await laden();
+      toast(`${liste.length} Artikel hineingelegt`);
+    } catch (e) { toast(e.message, true); }
+  };
+
+  // ---------------------------------------------------------------- Werkzeugleiste
+  document.querySelectorAll("#ansicht [data-a]").forEach((b) => (b.onclick = () => {
+    ls.set("ansicht", b.dataset.a);
+    if (b.dataset.a === "liste") bearbeiten = false;
+    zeichne();
+  }));
+  document.getElementById("suche").oninput = (e) => { suche = e.target.value.trim().toLowerCase(); zeichne(); };
+  const $bearb = document.getElementById("bearbeiten");
+  if ($bearb) {
+    $bearb.hidden = !store.layoutSpeichern;
+    $bearb.onclick = () => { bearbeiten = !bearbeiten; zeichne(); };
+  }
+  document.getElementById("export")?.addEventListener("click", () => csvHerunterladen("bestellliste.csv",
+    [["Schrank", "Kategorie", "Hersteller", "Bezeichnung", "Größe", "REF", "GTIN", "Soll", "Ist", "Fehlend", "Status"],
+     ...artikel.filter((a) => a.Ist < a.Soll).map((a) => [a.Schrank, a.Kategorie, a.Hersteller, a.Bezeichnung, a["Größe"], a.REF, a.GTIN, a.Soll, a.Ist, a.Soll - a.Ist, a.Status])]));
+
+  // ---------------------------------------------------------------- Anordnen (Bearbeiten)
+  const speichern = async (aenderungen, vorher, meldung) => {
+    // sofort lokal übernehmen, dann speichern; mit Widerrufen
+    const anwenden = (l) => l.forEach((x) => Object.assign(artikel.find((a) => a.ID === x.ID) || {}, x));
+    anwenden(aenderungen);
+    zeichne();
+    try {
+      await store.layoutSpeichern(aenderungen);
+      toast(meldung, false, { text: "Widerrufen", fn: async () => {
+        anwenden(vorher); zeichne();
+        try { await store.layoutSpeichern(vorher); } catch (e) { toast(e.message, true); }
+      } });
+    } catch (e) { toast(e.message, true); await laden(); }
+  };
+  const merke = (ids, felder) => ids.map((id) => {
+    const a = artikel.find((x) => x.ID === id);
+    return Object.fromEntries([["ID", id], ...felder.map((f) => [f, a[f] ?? null])]);
+  });
+
+  // Schubkasten in Schrank `ziel` vor `vorId` (oder ans Ende) legen
+  const fachVerschieben = async (id, ziel, vorId = null) => {
+    if (ziel === "__neu") {
+      ziel = (await dialog("Neuer Schrank\nWie soll der Schrank heißen?", { eingabe: "", ok: "Anlegen" }))?.trim();
+      if (!ziel) return;
+    }
+    const a = artikel.find((x) => x.ID === id);
+    const quelle = a.Schrank || "(ohne Schrank)";
+    const inSchrank = (s) => artikel.filter((x) => (x.Schrank || "(ohne Schrank)") === s && x.ID !== id).sort(sortFach);
+    const zielListe = inSchrank(ziel);
+    const i = vorId ? zielListe.findIndex((x) => x.ID === vorId) : -1;
+    zielListe.splice(i < 0 ? zielListe.length : i, 0, a);
+    const neu = zielListe.map((x, n) => ({ ID: x.ID, Fach: n, ...(x.ID === id ? { Schrank: ziel } : {}) }));
+    if (quelle !== ziel) inSchrank(quelle).forEach((x, n) => neu.push({ ID: x.ID, Fach: n }));
+    const vorher = merke(neu.map((x) => x.ID), ["Fach"]).map((x) => (x.ID === id ? { ...x, Schrank: a.Schrank } : x));
+    await speichern(neu, vorher, quelle === ziel ? "Reihenfolge geändert" : `„${artName(a)}“ nach „${ziel}“ verschoben`);
+  };
+
+  const kachelVerschieben = async (id, schrank, x, y) => {
+    const l = artikel.filter((a) => (a.Schrank || "(ohne Schrank)") === schrank);
+    const pos = kachelPos(l);
+    const alt = pos.get(id);
+    if (alt.x === x && alt.y === y) return;
+    const andere = l.find((a) => a.ID !== id && pos.get(a.ID).x === x && pos.get(a.ID).y === y);
+    pos.set(id, { x, y });
+    if (andere) pos.set(andere.ID, alt);
+    // alle Positionen des Schranks festschreiben, damit nichts nachrutscht
+    const neu = l.map((a) => ({ ID: a.ID, KachelX: pos.get(a.ID).x, KachelY: pos.get(a.ID).y }))
+      .filter((n) => { const a = l.find((z) => z.ID === n.ID); return a.KachelX !== n.KachelX || a.KachelY !== n.KachelY; });
+    await speichern(neu, merke(neu.map((n) => n.ID), ["KachelX", "KachelY"]), andere ? "Kacheln getauscht" : "Kachel verschoben");
+  };
+
+  // Ziehen mit Maus, Stift oder Finger (Pointer Events); kurzes Antippen = Menü
+  $inhalt.addEventListener("pointerdown", (e) => {
+    if (!bearbeiten || e.button > 0) return;
+    const el = e.target.closest(".fach, .kachel");
+    if (!el) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect();
+    const dx = e.clientX - r.left, dy = e.clientY - r.top;
+    let geist = null, ziel = null;
+    const istFach = el.classList.contains("fach");
+    const aufraeumen = () => document.querySelectorAll(".ziel, .einf-davor, .einf-ende").forEach((z) => z.classList.remove("ziel", "einf-davor", "einf-ende"));
+    const finde = (x, y) => {
+      const unter = document.elementFromPoint(x, y);
+      if (istFach) {
+        const korpus = unter?.closest("[data-drop]");
+        if (!korpus) return null;
+        // erster Schubkasten, dessen Mitte unterhalb des Zeigers liegt
+        const vor = [...korpus.querySelectorAll(".fach")].find((f) => f !== el && y < f.getBoundingClientRect().top + f.getBoundingClientRect().height / 2) || null;
+        return { schrank: korpus.dataset.drop, korpus, vor };
+      }
+      const raster = el.closest(".kachelraster");
+      const z = unter?.closest(".zelle, .kachel");
+      if (!z || z.closest(".kachelraster") !== raster) return null;
+      return { schrank: raster.dataset.schrank, x: +z.dataset.x, y: +z.dataset.y };
+    };
+    const zeige = (t) => {
+      aufraeumen();
+      if (!t) return;
+      if (istFach) {
+        // Einfügemarke ohne Layoutverschiebung
+        if (t.vor) t.vor.classList.add("einf-davor"); else t.korpus.classList.add("einf-ende");
+      } else {
+        el.closest(".kachelraster").querySelector(`.zelle[data-x="${t.x}"][data-y="${t.y}"]`)?.classList.add("ziel");
+      }
+    };
+    const bewegen = (ev) => {
+      if (!geist) {
+        if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 8) return;
+        geist = el.cloneNode(true);
+        geist.classList.add("geist");
+        geist.style.cssText = `width:${r.width}px;height:${r.height}px`;
+        document.body.appendChild(geist);
+        el.classList.add("zieht");
+        ziehtGerade = true;
+      }
+      geist.style.transform = `translate(${ev.clientX - dx}px, ${ev.clientY - dy}px) scale(1.04)`;
+      if (ev.clientY < 70) scrollBy(0, -12); else if (ev.clientY > innerHeight - 70) scrollBy(0, 12);
+      const hs = el.closest(".schraenke");
+      if (hs) { const b = hs.getBoundingClientRect(); if (ev.clientX < b.left + 40) hs.scrollLeft -= 12; else if (ev.clientX > b.right - 40) hs.scrollLeft += 12; }
+      ziel = finde(ev.clientX, ev.clientY);
+      zeige(ziel);
+    };
+    const ende = async (ev) => {
+      removeEventListener("pointermove", bewegen);
+      removeEventListener("pointerup", ende);
+      removeEventListener("pointercancel", ende);
+      if (!geist) {
+        if (ev.type === "pointerup" && istFach) {
+          // Alternative zum Ziehen: Menü
+          const namen = schraenkeAus(artikel).filter((s) => s !== (artikel.find((a) => a.ID === el.dataset.id)?.Schrank || "(ohne Schrank)"));
+          const wahl = await dialog(`Verschieben nach …\n${el.querySelector(".fach-name").textContent}`, { knoepfe: [...namen, "Neuer Schrank …"] });
+          if (wahl !== null) await fachVerschieben(el.dataset.id, wahl < namen.length ? namen[wahl] : "__neu");
+        }
+        return;
+      }
+      geist.remove();
+      el.classList.remove("zieht");
+      aufraeumen();
+      ziehtGerade = false;
+      if (!ziel || ev.type !== "pointerup") return zeichne();
+      if (istFach) await fachVerschieben(el.dataset.id, ziel.schrank, ziel.vor?.dataset.id || null);
+      else await kachelVerschieben(el.dataset.id, ziel.schrank, ziel.x, ziel.y);
+    };
+    addEventListener("pointermove", bewegen);
+    addEventListener("pointerup", ende);
+    addEventListener("pointercancel", ende);
+  });
+
+  await laden();
+  autoRefresh(laden, 60);
 }
 
-// ------------------------------------------------------------------ Foto-Erfassung (mehrere Kisten)
+// ------------------------------------------------------------------ Lieferung per Foto (mehrere Kisten) / Inventur
 async function viewFoto(_m, q) {
   const modus = q.get("modus") || "eingang";
   const zurueck = q.get("zurueck");
@@ -176,16 +470,16 @@ async function viewFoto(_m, q) {
   const schraenke = schraenkeAus(artikel);
   const schrank = q.get("schrank") || ls.get("letzter_schrank") || schraenke[0] || "";
   const link = (mo) => { const p = new URLSearchParams(q); p.set("modus", mo); return "#/foto?" + p; };
-  const TITEL = { eingang: "Wareneingang", entnahme: "Entnahme", inventur: "Inventur" };
+  const TITEL = { eingang: "Lieferung", entnahme: "Entnahme", inventur: "Inventur" };
 
   $app.innerHTML = `
-    <h1>${zurueck ? `<a class="btn ghost" href="${esc(zurueck)}">‹</a>` : ""} ${TITEL[modus]}</h1>
+    <h1>${zurueck ? `<a class="zurueck" href="${esc(zurueck)}" aria-label="Zurück">‹</a>` : ""}${TITEL[modus]}</h1>
     <div class="row" style="margin-bottom:14px">
-      <div class="modus">${["eingang", "entnahme", "inventur"].map((mo) => `<a href="${link(mo)}" class="${mo === modus ? "active" : ""}">${TITEL[mo]}</a>`).join("")}</div>
+      <div class="segmented" role="tablist">${["eingang", "inventur"].concat(modus === "entnahme" ? ["entnahme"] : []).map((mo) => `<a role="tab" href="${link(mo)}" class="${mo === modus ? "aktiv" : ""}" aria-selected="${mo === modus}">${TITEL[mo]}</a>`).join("")}</div>
       <select id="schrank" style="max-width:320px">${schraenke.map((s) => `<option ${s === schrank ? "selected" : ""}>${esc(s)}</option>`).join("")}<option value="__neu">➕ Neuer Schrank …</option></select>
     </div>
     <div class="card kamera">
-      <div style="font-size:44px">📷</div>
+      <div class="kamera-symbol" aria-hidden="true"></div>
       <div><b>${modus === "inventur" ? "Fach/Schrank fotografieren" : "Kisten fotografieren"}</b><br>
         <span class="muted small">Kisten nebeneinander legen, <b>Beschriftung nach oben</b>, Barcodes sichtbar, möglichst von oben ohne Spiegelung.
         ${modus === "inventur" ? "<br>Inventur: Die gezählte Menge ersetzt den Ist-Bestand der erkannten Artikel." : ""}</span></div>
@@ -296,7 +590,7 @@ async function viewFoto(_m, q) {
             </tr>`).join("")}
         </table></div>
         <div class="row" style="margin-top:16px">
-          <button class="big" id="buchen">✓ ${modus === "eingang" ? "Einbuchen" : modus === "entnahme" ? "Entnahme buchen" : "Inventur übernehmen"}</button>
+          <button class="big" id="buchen">${modus === "eingang" ? "Lieferung einbuchen" : modus === "entnahme" ? "Entnahme buchen" : "Inventur übernehmen"}</button>
           <button class="ghost" id="verwerfen">Verwerfen</button>
         </div>` : ""}
       </div>`;
@@ -343,7 +637,7 @@ async function viewFoto(_m, q) {
         await store.buchen(buchungen);
         ls.set("letzter_schrank", ziel);
         toast(`${buchungen.length} Position(en) gebucht`);
-        if (zurueck) location.hash = zurueck; else erg.innerHTML = `<div class="alert gruen">Gebucht ✓ – nächstes Foto möglich.</div>`;
+        if (zurueck) location.hash = zurueck; else erg.innerHTML = `<div class="alert gruen">Gebucht. Nächstes Foto möglich.</div>`;
       } catch (e) { toast(e.message, true); ev.target.disabled = false; }
     });
   }
@@ -399,7 +693,7 @@ async function viewEinstellungen() {
 
 // ------------------------------------------------------------------ Start
 function benutzerAnzeigen() {
-  document.getElementById("benutzerBtn").textContent = "👤 " + (benutzer() || "Name eingeben");
+  document.getElementById("benutzerBtn").innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="currentColor"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6" fill="currentColor"/></svg><span>${esc(benutzer() || "Name eingeben")}</span>`;
 }
 document.getElementById("benutzerBtn").onclick = async () => {
   const n = await dialog("Ihr Name / Kürzel (für das Protokoll):", { eingabe: benutzer(), ok: "Speichern" });

@@ -12,10 +12,16 @@ Soll/Ist-Ampel für Implantatschränke – im Browser auf dem iPad am Schrank, i
 | 🔴 rot | fehlt: unter Mindestbestand bzw. 0 |
 
 ## Bedienung
-- **Übersicht:** alle Schränke mit Ampel, Nachbestellliste (CSV-Export für Excel)
-- **Schrank:** große Soll/Ist-Kacheln, **+ / −** für einzelne Stücke, Kiosk-Modus für das iPad am Schrank
-- **Foto-Erfassung:** mehrere Kisten (Beschriftung nach oben) fotografieren → Barcodes werden erkannt
-  und gezählt → prüfen → buchen. Modi **Eingang**, **Entnahme**, **Inventur**
+- **Übersicht** – umschaltbar zwischen **Liste**, **Schränke** (Schränke nebeneinander, jeder Artikel ein
+  Schubkasten mit Name und Ampel) und **Kacheln** (frei im Raster angeordnet).
+  - Artikel **antippen** → grau markiert. Mehrere möglich, in allen Ansichten.
+  - **Herausnehmen**: zieht je markiertem Artikel 1 Stück ab (mit „Widerrufen“).
+  - **Hineinlegen**: bucht je 1 Stück zu – nach der Rückfrage „Haben Sie wirklich diese Artikel hineingelegt?“.
+  - **Bearbeiten** (Schränke/Kacheln): Schubkästen per Ziehen ordnen oder in einen anderen Schrank verschieben
+    (Antippen öffnet „Verschieben nach …“); Kacheln auf freie Stellen ziehen bzw. tauschen.
+  - Bestellliste (CSV für Excel), Suche, Kiosk-Modus je Schrank für das iPad am Schrank.
+- **Lieferung:** mehrere Kisten (Beschriftung nach oben) fotografieren → Barcodes werden erkannt
+  und gezählt → prüfen → einbuchen. Zweiter Modus **Inventur** (gezählte Menge ersetzt den Bestand).
 - **Stammdaten:** Artikel, Schrank, Soll und Mindestbestand pflegen; CSV-Import aus Excel
   (Spalten `Schrank; Kategorie; Hersteller; Bezeichnung; Größe; REF; GTIN; Soll; Mindest; Ist`)
 - **Protokoll:** jede Buchung mit Zeit und Benutzer; Buchungen sind nicht löschbar (Korrektur = neue Buchung)
@@ -25,7 +31,8 @@ Soll/Ist-Ampel für Implantatschränke – im Browser auf dem iPad am Schrank, i
 - **Benutzer anlegen:** Authentication → Users → Add user (Auto Confirm). Selbst-Registrierung ist gesperrt.
 - **Schrank-iPads:** gemeinsames Konto, das Gerät bleibt angemeldet. Kiosk-Links unter *Einstellungen* in der App.
 - **Datensicherung:** Export unter *Stammdaten* bzw. *Übersicht* als CSV; Tabellen auch im Table Editor einsehbar.
-- Datenbank-Schema: `supabase/schema.sql`. Niemals den *Secret/service_role key* in die App eintragen.
+- Datenbank-Schema: `supabase/schema.sql`. Erweiterung für die Anordnung (Schubkästen/Kacheln):
+  `supabase/layout.sql` einmalig im SQL Editor ausführen. Niemals den *Secret/service_role key* in die App eintragen.
 
 ## Veröffentlichung
 Jede Änderung auf `main` wird per GitHub Actions automatisch gebaut und auf GitHub Pages veröffentlicht
@@ -90,9 +97,11 @@ Unter *Einstellungen* pro Gerät einen Anthropic-API-Schlüssel eintragen.
 ## Projektaufbau
 | Pfad | Inhalt |
 |---|---|
-| `src/main.js` | Oberfläche (Übersicht, Schrank, Foto-Erfassung, Protokoll, Einstellungen) |
+| `src/main.js` | Oberfläche (Übersicht mit Liste/Schränke/Kacheln, Lieferung, Protokoll, Stammdaten, Einstellungen) |
+| `src/supabase-store.js` | Anbindung Online-Datenbank (Supabase) |
 | `src/store.js` | Excel-Anbindung (Microsoft Graph) und Demo-Speicher |
 | `src/scan.js` | Mehrfach-Barcodeerkennung, KI-Zählung, Zusammenführen |
 | `src/gs1.js` | UDI-Parser (GS1, HIBC) |
+| `supabase/` | Datenbank-Schema und Erweiterungen |
 | `vorlage/` | Excel-Vorlage + Erzeugungsskript |
 | `public/` | HTML, CSS, `config.json` |

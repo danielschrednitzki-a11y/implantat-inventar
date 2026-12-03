@@ -7,6 +7,7 @@ const zuApp = (r) => {
   const a = {
     ID: r.id, Schrank: r.schrank, Kategorie: r.kategorie, Hersteller: r.hersteller, Bezeichnung: r.bezeichnung,
     "Größe": r.groesse, REF: r.ref, GTIN: normGtin(r.gtin), Soll: r.soll ?? 0, Mindest: r.mindest ?? 0, Ist: r.ist ?? 0,
+    Fach: r.fach ?? null, KachelX: r.kachel_x ?? null, KachelY: r.kachel_y ?? null,
   };
   a.Status = ampel(a.Ist, a.Soll, a.Mindest);
   return a;
@@ -65,6 +66,8 @@ export class SupabaseStore {
   async artikel() {
     const { data, error } = await this.sb.from("bestand").select("*").order("schrank").order("kategorie").order("bezeichnung").order("groesse");
     fehler(error);
+    // Spalten für die Anordnung fehlen, solange supabase/layout.sql nicht ausgeführt wurde
+    this.layoutFehlt = data.length > 0 && !("fach" in data[0]);
     return data.map(zuApp);
   }
 
@@ -96,6 +99,18 @@ export class SupabaseStore {
   async artikelImport(liste) {
     const { error } = await this.sb.from("artikel").insert(liste.map((a) => ({ ...zuDb(a), mindest: a.Mindest === undefined || a.Mindest === "" ? 1 : parseInt(a.Mindest, 10) || 0 })));
     fehler(error);
+  }
+
+  // Anordnung speichern: [{ID, Schrank?, Fach?, KachelX?, KachelY?}]
+  async layoutSpeichern(liste) {
+    if (this.layoutFehlt) throw new Error("Anordnung kann noch nicht gespeichert werden: bitte supabase/layout.sql im SQL Editor ausführen.");
+    const map = { Schrank: "schrank", Fach: "fach", KachelX: "kachel_x", KachelY: "kachel_y" };
+    const res = await Promise.all(liste.map((l) => {
+      const o = {};
+      for (const [k, v] of Object.entries(map)) if (k in l) o[v] = l[k];
+      return this.sb.from("artikel").update(o).eq("id", l.ID);
+    }));
+    res.forEach((r) => fehler(r.error));
   }
 
   async gtinLernen(artikel, gtin) {

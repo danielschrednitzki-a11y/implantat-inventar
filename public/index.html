@@ -2,6 +2,8 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -13,17 +15,17 @@
 <div id="banner"></div>
 <header>
   <a href="#/" class="brand">Implantat-Inventar</a>
-  <nav>
+  <nav aria-label="Bereiche">
     <a href="#/" data-nav="uebersicht">Übersicht</a>
-    <a href="#/foto?modus=eingang" data-nav="foto">Foto-Erfassung</a>
+    <a href="#/foto?modus=eingang" data-nav="foto">Lieferung</a>
     <a href="#/protokoll" data-nav="protokoll">Protokoll</a>
     <a href="#/stammdaten" data-nav="stammdaten">Stammdaten</a>
     <a href="#/einstellungen" data-nav="einstellungen">Einstellungen</a>
   </nav>
-  <button id="benutzerBtn" class="ghost" title="Benutzer"></button>
+  <button id="benutzerBtn" class="plain" title="Name für das Protokoll"></button>
 </header>
 <main id="app"><div class="card row"><div class="spinner"></div> Lade …</div></main>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

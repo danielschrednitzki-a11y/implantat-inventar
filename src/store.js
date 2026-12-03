@@ -260,5 +260,15 @@ export class DemoStore {
 
   async buchungen(limit = 300) { return this._l("buchungen", []).slice(-limit).reverse(); }
 
+  // Anordnung speichern: [{ID, Schrank?, Fach?, KachelX?, KachelY?}]
+  async layoutSpeichern(liste) {
+    const art = this._l("artikel", []);
+    for (const l of liste) {
+      const x = art.find((y) => y.ID === l.ID);
+      if (x) for (const k of ["Schrank", "Fach", "KachelX", "KachelY"]) if (k in l) x[k] = l[k];
+    }
+    this._s("artikel", art);
+  }
+
   zuruecksetzen() { this.mem = {}; try { ["artikel", "buchungen"].forEach((k) => localStorage.removeItem("demo_" + k)); } catch {} }
 }
