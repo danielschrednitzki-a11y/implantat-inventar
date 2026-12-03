@@ -276,7 +276,7 @@ body:not(.mit-leiste) #toast { bottom: max(24px, env(safe-area-inset-bottom)); }
 
 /* Hinweis-Dialog (wie iOS-Alert) */
 .dlg { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 300; padding: 16px; animation: einblenden .15s; }
-.dlg-box { width: min(320px, 100%); background: var(--bar); -webkit-backdrop-filter: saturate(180%) blur(30px); backdrop-filter: saturate(180%) blur(30px);
+.dlg-box { width: min(380px, 100%); background: var(--bar); -webkit-backdrop-filter: saturate(180%) blur(30px); backdrop-filter: saturate(180%) blur(30px);
   border-radius: 16px; overflow: hidden; box-shadow: var(--schatten); text-align: center; animation: aufploppen .2s; }
 .dlg-inhalt { padding: 20px 16px 16px; }
 .dlg-titel { font-size: 17px; font-weight: 600; }
@@ -285,6 +285,12 @@ body:not(.mit-leiste) #toast { bottom: max(24px, env(safe-area-inset-bottom)); }
   background: var(--card); border-radius: 10px; }
 .dlg-liste li { padding: 8px 12px; border-top: .5px solid var(--line); }
 .dlg-liste li:first-child { border-top: 0; }
+.dlg-liste li.mit-menge { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; }
+.dlg-liste li.mit-menge label { flex: 1; margin: 0; font-size: 15px; color: var(--text); }
+.stepper { display: inline-flex; align-items: center; background: var(--fill); border-radius: 9px; flex: none; }
+.stepper button { min-height: 36px; min-width: 36px; padding: 0; background: transparent; color: var(--accent); font-size: 20px; font-weight: 500; border-radius: 9px; }
+.stepper input { width: 44px; min-height: 36px; padding: 0; border: 0; background: transparent; text-align: center; font-weight: 600; -moz-appearance: textfield; }
+.stepper input::-webkit-outer-spin-button, .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .dlg-inhalt input { margin-top: 12px; }
 .dlg-knoepfe { display: flex; border-top: .5px solid var(--line); }
 .dlg-knoepfe button { flex: 1; background: transparent; color: var(--accent); border-radius: 0; font-weight: 400; min-height: 48px; }

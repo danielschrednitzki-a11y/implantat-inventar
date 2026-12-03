@@ -31,7 +31,7 @@ function toast(msg, err = false, aktion = null) {
 }
 // Eigene Dialoge statt confirm()/prompt() (funktionieren auch in eingebetteten/gesperrten Browsern).
 // Aufbau wie ein iOS-Hinweis: Titel, Text, optional Liste/Eingabe, „Abbrechen“ links, Aktion rechts.
-function dialog(text, { eingabe = null, ok = "OK", abbrechen = "Abbrechen", liste = null, knoepfe = null } = {}) {
+function dialog(text, { eingabe = null, ok = "OK", abbrechen = "Abbrechen", liste = null, mengen = false, knoepfe = null } = {}) {
   return new Promise((resolve) => {
     const [titel, ...rest] = String(text).split("\n");
     const d = document.createElement("div");
@@ -39,7 +39,9 @@ function dialog(text, { eingabe = null, ok = "OK", abbrechen = "Abbrechen", list
     d.innerHTML = `<form class="dlg-box" role="alertdialog" aria-modal="true" aria-labelledby="dlgT">
       <div class="dlg-inhalt"><div class="dlg-titel" id="dlgT">${esc(titel)}</div>
       ${rest.length ? `<div class="dlg-text">${esc(rest.join("\n")).replace(/\n/g, "<br>")}</div>` : ""}
-      ${liste ? `<ul class="dlg-liste">${liste.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
+      ${liste ? `<ul class="dlg-liste">${liste.map((l, i) => mengen
+        ? `<li class="mit-menge"><label for="dlgM${i}">${esc(l)}</label><span class="stepper"><button type="button" data-m="-1" aria-label="weniger">−</button><input id="dlgM${i}" class="dlg-menge" type="number" min="0" max="999" inputmode="numeric" value="1"><button type="button" data-m="1" aria-label="mehr">+</button></span></li>`
+        : `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
       ${eingabe !== null ? `<input id="dlgInput" value="${esc(eingabe)}" autocomplete="off">` : ""}</div>
       ${knoepfe ? `<div class="dlg-knoepfe senkrecht">${knoepfe.map((k, i) => `<button type="button" data-k="${i}">${esc(k)}</button>`).join("")}<button type="button" data-x class="abbr">${esc(abbrechen)}</button></div>`
         : `<div class="dlg-knoepfe"><button type="button" data-x>${esc(abbrechen)}</button><button type="submit" class="standard">${esc(ok)}</button></div>`}</form>`;
@@ -47,12 +49,21 @@ function dialog(text, { eingabe = null, ok = "OK", abbrechen = "Abbrechen", list
     const zu = (wert) => { d.remove(); document.removeEventListener("keydown", taste); resolve(wert); };
     const nein = () => zu(knoepfe || eingabe !== null ? null : false);
     document.addEventListener("keydown", taste);
-    d.querySelector("form").onsubmit = (e) => { e.preventDefault(); zu(eingabe !== null ? d.querySelector("input").value.trim() : true); };
+    // Mengen: Rückgabe als Zahlenliste (gleiche Reihenfolge wie `liste`)
+    d.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => {
+      const inp = b.parentElement.querySelector("input");
+      inp.value = Math.max(0, (parseInt(inp.value, 10) || 0) + +b.dataset.m);
+    }));
+    d.querySelector("form").onsubmit = (e) => {
+      e.preventDefault();
+      zu(mengen ? [...d.querySelectorAll(".dlg-menge")].map((i) => Math.max(0, parseInt(i.value, 10) || 0))
+        : eingabe !== null ? d.querySelector("input").value.trim() : true);
+    };
     d.querySelector("[data-x]").onclick = nein;
     d.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => zu(+b.dataset.k)));
     d.onclick = (e) => { if (e.target === d) nein(); };
     document.body.appendChild(d);
-    (d.querySelector("input") || d.querySelector("[type=submit]") || d.querySelector("button")).focus();
+    (mengen ? d.querySelector("[type=submit]") : d.querySelector("input") || d.querySelector("[type=submit]") || d.querySelector("button")).focus();
   });
 }
 
@@ -317,13 +328,17 @@ async function viewUebersicht(m, q) {
   };
   document.getElementById("hinein").onclick = async () => {
     const liste = markierte();
-    if (!(await dialog("Haben Sie wirklich diese Artikel hineingelegt?\nJe 1 Stück wird dem Bestand zugebucht.", {
-      liste: liste.map((a) => `${artName(a)} – ${a.Schrank}`), ok: "Hineinlegen" }))) return;
+    const mengen = await dialog("Haben Sie wirklich diese Artikel hineingelegt?\nBitte die Anzahl je Artikel prüfen.", {
+      liste: liste.map((a) => `${artName(a)} – ${a.Schrank}`), mengen: true, ok: "Hineinlegen" });
+    if (!mengen) return;
+    const buchungen = liste.map((a, i) => ({ ArtikelID: a.ID, Menge: mengen[i], Art: "Eingang", Info: "Übersicht" })).filter((b) => b.Menge > 0);
+    if (!buchungen.length) return toast("Anzahl 0 – nichts gebucht", true);
     try {
-      await store.buchen(liste.map((a) => ({ ArtikelID: a.ID, Menge: 1, Art: "Eingang", Info: "Übersicht" })));
+      await store.buchen(buchungen);
       auswahl.clear();
       await laden();
-      toast(`${liste.length} Artikel hineingelegt`);
+      const stueck = buchungen.reduce((n, b) => n + b.Menge, 0);
+      toast(`${stueck} Stück hineingelegt (${buchungen.length} Artikel)`);
     } catch (e) { toast(e.message, true); }
   };
 
