@@ -875,8 +875,17 @@ function csvLesen(text) {
 async function viewStammdaten(_m, q) {
   const alle = await store.artikel();
   const schraenke = schraenkeAus(alle);
-  const filter = q.get("schrank") ?? (schraenke[0] || "");
-  const liste = filter === "*" ? alle : alle.filter((a) => a.Schrank === filter);
+  // Filter: Schrank (Standard: alle), Kategorie, Hersteller (leer = alle)
+  const filter = q.get("schrank") || "*";
+  const imSchrank = filter === "*" ? alle : alle.filter((a) => a.Schrank === filter);
+  // Kategorie/Hersteller, die es im gewählten Schrank nicht gibt, verwerfen
+  const fKat = imSchrank.some((a) => a.Kategorie === q.get("kat")) ? q.get("kat") : "";
+  const fHer = imSchrank.some((a) => a.Hersteller === q.get("her")) ? q.get("her") : "";
+  const werteVon = (l, f) => [...new Set(l.map((a) => a[f] || "").filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
+  const kategorien = werteVon(imSchrank.filter((a) => !fHer || a.Hersteller === fHer), "Kategorie");
+  const hersteller = werteVon(imSchrank.filter((a) => !fKat || a.Kategorie === fKat), "Hersteller");
+  const liste = imSchrank.filter((a) => (!fKat || a.Kategorie === fKat) && (!fHer || a.Hersteller === fHer));
+  const passtFilter = (a) => (filter === "*" || a.Schrank === filter) && (!fKat || a.Kategorie === fKat) && (!fHer || a.Hersteller === fHer);
   // Spaltenbreiten in % (Rest: feste Spalten für Ampel, Ist, Aktion) – passt ohne horizontales Scrollen
   // Schrank-Spalte nur bei „Alle Schränke“ (sonst steht überall derselbe Wert)
   const F = [["Schrank", 8], ["Kategorie", 8], ["Hersteller", 10], ["Bezeichnung", 20], ["Größe", 6], ["REF", 12], ["GTIN", 15], ["Soll", 5], ["Mindest", 5]]
@@ -889,7 +898,11 @@ async function viewStammdaten(_m, q) {
   $app.innerHTML = `
     <h1>Stammdaten</h1>
     <div class="row" style="margin-bottom:12px">
-      <select id="sFilter" style="max-width:300px">${schraenke.map((s) => `<option ${s === filter ? "selected" : ""}>${esc(s)}</option>`).join("")}<option value="*" ${filter === "*" ? "selected" : ""}>Alle Schränke</option></select>
+      <select id="sFilter" class="filter" aria-label="Schrank"><option value="*">Alle Schränke</option>${schraenke.map((s) => `<option ${s === filter ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
+      <select id="kFilter" class="filter" aria-label="Kategorie"><option value="">Alle Kategorien</option>${kategorien.map((k) => `<option ${k === fKat ? "selected" : ""}>${esc(k)}</option>`).join("")}</select>
+      <select id="hFilter" class="filter" aria-label="Hersteller"><option value="">Alle Hersteller</option>${hersteller.map((h) => `<option ${h === fHer ? "selected" : ""}>${esc(h)}</option>`).join("")}</select>
+      <span class="muted small">${liste.length} von ${alle.length} Artikeln</span>
+      <span style="flex:1"></span>
       <button class="ghost" id="exp">Liste exportieren (CSV)</button>
       <label class="btn ghost" for="imp">Liste importieren (CSV)</label><input type="file" id="imp" accept=".csv,text/csv" hidden>
     </div>
@@ -900,11 +913,20 @@ async function viewStammdaten(_m, q) {
       <tr><th></th>${F.map(([f]) => `<th>${f === "Mindest" ? "Mind." : f}</th>`).join("")}<th>Ist</th><th></th></tr>
       ${liste.map((a) => `<tr data-id="${esc(a.ID)}"><td><span class="dot ${FARBE[a.Status]}"></span></td>${F.map((f) => zelle(a, f)).join("")}<td class="zahl">${a.Ist}</td>
         <td><button class="ghost" data-weg title="Artikel ausblenden" aria-label="Artikel ausblenden">✕</button></td></tr>`).join("")}
-      <tr id="neu"><td></td>${F.map(([f]) => `<td>${feld(f, f === "Schrank" && filter !== "*" ? filter : f === "Mindest" ? 1 : "", f)}</td>`).join("")}
+      <tr id="neu"><td></td>${F.map(([f]) => `<td>${feld(f, f === "Schrank" && filter !== "*" ? filter : f === "Kategorie" ? fKat : f === "Hersteller" ? fHer : f === "Mindest" ? 1 : "", f)}</td>`).join("")}
         <td></td><td><button id="add" title="Artikel anlegen" aria-label="Artikel anlegen">＋</button></td></tr>
     </table></div>`;
-  const neu = (s) => (location.hash = "#/stammdaten?schrank=" + encodeURIComponent(s));
-  document.getElementById("sFilter").onchange = (e) => neu(e.target.value);
+  const gehe = (sch, kat, her) => {
+    const p = new URLSearchParams();
+    if (sch && sch !== "*") p.set("schrank", sch);
+    if (kat) p.set("kat", kat);
+    if (her) p.set("her", her);
+    location.hash = "#/stammdaten" + (p.toString() ? "?" + p : "");
+  };
+  const neu = (s) => gehe(s, "", "");
+  document.getElementById("sFilter").onchange = (e) => gehe(e.target.value, fKat, fHer);
+  document.getElementById("kFilter").onchange = (e) => gehe(filter, e.target.value, fHer);
+  document.getElementById("hFilter").onchange = (e) => gehe(filter, fKat, e.target.value);
   // Eingabetaste übernimmt (kein Zeilenumbruch im Feld)
   // einzeilige Einträge senkrecht mittig, zweizeilige oben beginnend
   const hoehe = (t) => {
@@ -930,7 +952,7 @@ async function viewStammdaten(_m, q) {
     const w = Object.fromEntries([...document.querySelectorAll("#neu [data-f]")].map((i) => [i.dataset.f, i.value.trim()]));
     if (!w.Schrank && filter !== "*") w.Schrank = filter;
     if (!w.Schrank || !w.Bezeichnung) return toast("Schrank und Bezeichnung angeben", true);
-    try { await store.neuerArtikel(w); toast("Artikel angelegt"); if (filter === w.Schrank) viewStammdaten(_m, q); else neu(w.Schrank); }
+    try { await store.neuerArtikel(w); toast("Artikel angelegt"); if (passtFilter(w)) viewStammdaten(_m, q); else neu("*"); }
     catch (e) { toast(e.message, true); }
   };
   document.getElementById("exp").onclick = () => csvHerunterladen("artikel.csv",
