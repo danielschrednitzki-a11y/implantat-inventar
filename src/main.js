@@ -976,7 +976,7 @@ async function viewStammdaten(_m, q) {
       <select id="hFilter" class="filter" aria-label="Hersteller"><option value="">Alle Hersteller</option>${hersteller.map((h) => `<option ${h === fHer ? "selected" : ""}>${esc(h)}</option>`).join("")}</select>
       <span class="muted small">${liste.length} von ${alle.length} Artikeln</span>
       <span style="flex:1"></span>
-      <button class="ghost" id="exp">Liste exportieren (CSV)</button>
+      <button class="ghost" id="exp" title="Exportiert die ${liste.length} angezeigten Artikel">${liste.length < alle.length ? "Auswahl" : "Liste"} exportieren (CSV)</button>
       <label class="btn ghost" for="imp">Liste importieren (CSV)</label><input type="file" id="imp" accept=".csv,text/csv" hidden>
     </div>
     <p class="muted small">Soll = Zielmenge im Schrank · Mindest = darunter wird die Ampel rot. Änderungen werden beim Verlassen eines Feldes gespeichert. Neue Artikel in der letzten Zeile eintragen und ＋ tippen.
@@ -1028,8 +1028,13 @@ async function viewStammdaten(_m, q) {
     try { await store.neuerArtikel(w); toast("Artikel angelegt"); if (passtFilter(w)) viewStammdaten(_m, q); else neu("*"); }
     catch (e) { toast(e.message, true); }
   };
-  document.getElementById("exp").onclick = () => csvHerunterladen("artikel.csv",
-    [F.map(([f]) => f).concat(["Ist", "Status"]), ...alle.map((a) => F.map(([f]) => a[f]).concat([a.Ist, a.Status]))]);
+  // Export folgt den Filtern; alle Spalten (auch Schrank), damit die Datei wieder importiert werden kann
+  document.getElementById("exp").onclick = () => {
+    const S = ["Schrank", "Kategorie", "Hersteller", "Bezeichnung", "Größe", "REF", "GTIN", "Soll", "Mindest", "Ist", "Status"];
+    const teil = [filter !== "*" && filter, fKat, fHer].filter(Boolean).join("_")
+      .replace(/[äöüÄÖÜß]/g, (c) => ({ ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue", ß: "ss" })[c]).replace(/[^\w-]+/g, "-");
+    csvHerunterladen(`artikel${teil ? "_" + teil : ""}.csv`, [S, ...liste.map((a) => S.map((f) => a[f]))]);
+  };
   document.getElementById("imp").onchange = async (e) => {
     const datei = e.target.files[0];
     e.target.value = "";
