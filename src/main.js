@@ -879,9 +879,13 @@ async function viewStammdaten(_m, q) {
   const liste = filter === "*" ? alle : alle.filter((a) => a.Schrank === filter);
   // Spaltenbreiten in % (Rest: feste Spalten für Ampel, Ist, Aktion) – passt ohne horizontales Scrollen
   // Schrank-Spalte nur bei „Alle Schränke“ (sonst steht überall derselbe Wert)
-  const F = [["Schrank", 11], ["Kategorie", 13], ["Hersteller", 10], ["Bezeichnung", 17], ["Größe", 9], ["REF", 8], ["GTIN", 13], ["Soll", 5], ["Mindest", 5]]
+  const F = [["Schrank", 8], ["Kategorie", 8], ["Hersteller", 10], ["Bezeichnung", 20], ["Größe", 6], ["REF", 12], ["GTIN", 15], ["Soll", 5], ["Mindest", 5]]
     .filter(([f]) => f !== "Schrank" || filter === "*");
-  const zelle = (a, [f]) => `<td><input data-f="${f}" value="${esc(a[f])}" title="${esc(a[f])}" ${f === "Soll" || f === "Mindest" ? 'type="number" min="0" inputmode="numeric"' : ""}></td>`;
+  // Textfelder zweizeilig (kleine Schrift, gleiche Zeilenhöhe), Zahlen als Zahlenfeld
+  const feld = (f, wert, ph = "") => f === "Soll" || f === "Mindest"
+    ? `<input data-f="${f}" value="${esc(wert)}" type="number" min="0" inputmode="numeric" ${ph ? `placeholder="${ph}"` : ""}>`
+    : `<textarea data-f="${f}" rows="2" spellcheck="false" title="${esc(wert)}" ${ph ? `placeholder="${ph}"` : ""}>${esc(wert)}</textarea>`;
+  const zelle = (a, [f]) => `<td>${feld(f, a[f])}</td>`;
   $app.innerHTML = `
     <h1>Stammdaten</h1>
     <div class="row" style="margin-bottom:12px">
@@ -896,12 +900,24 @@ async function viewStammdaten(_m, q) {
       <tr><th></th>${F.map(([f]) => `<th>${f === "Mindest" ? "Mind." : f}</th>`).join("")}<th>Ist</th><th></th></tr>
       ${liste.map((a) => `<tr data-id="${esc(a.ID)}"><td><span class="dot ${FARBE[a.Status]}"></span></td>${F.map((f) => zelle(a, f)).join("")}<td class="zahl">${a.Ist}</td>
         <td><button class="ghost" data-weg title="Artikel ausblenden" aria-label="Artikel ausblenden">✕</button></td></tr>`).join("")}
-      <tr id="neu"><td></td>${F.map(([f]) => `<td><input data-f="${f}" placeholder="${f}" value="${f === "Schrank" && filter !== "*" ? esc(filter) : f === "Mindest" ? 1 : ""}" ${f === "Soll" || f === "Mindest" ? 'type="number" min="0"' : ""}></td>`).join("")}
+      <tr id="neu"><td></td>${F.map(([f]) => `<td>${feld(f, f === "Schrank" && filter !== "*" ? filter : f === "Mindest" ? 1 : "", f)}</td>`).join("")}
         <td></td><td><button id="add" title="Artikel anlegen" aria-label="Artikel anlegen">＋</button></td></tr>
     </table></div>`;
   const neu = (s) => (location.hash = "#/stammdaten?schrank=" + encodeURIComponent(s));
   document.getElementById("sFilter").onchange = (e) => neu(e.target.value);
-  $app.querySelectorAll("tr[data-id] input").forEach((inp) => (inp.onchange = async () => {
+  // Eingabetaste übernimmt (kein Zeilenumbruch im Feld)
+  // einzeilige Einträge senkrecht mittig, zweizeilige oben beginnend
+  const hoehe = (t) => {
+    t.classList.add("zwei"); t.style.height = "0px";
+    const zwei = t.scrollHeight > 30; // Inhaltshöhe incl. Innenabstand
+    t.style.height = ""; t.classList.toggle("zwei", zwei);
+  };
+  $app.querySelectorAll("table.stamm textarea").forEach((t) => {
+    t.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); t.blur(); } };
+    t.addEventListener("input", () => hoehe(t));
+    hoehe(t);
+  });
+  $app.querySelectorAll("tr[data-id] input, tr[data-id] textarea").forEach((inp) => (inp.onchange = async () => {
     try { await store.artikelAendern(inp.closest("tr").dataset.id, { [inp.dataset.f]: inp.value }); toast("Gespeichert"); }
     catch (e) { toast(e.message, true); }
   }));

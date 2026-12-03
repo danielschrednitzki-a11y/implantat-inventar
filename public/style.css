@@ -235,12 +235,17 @@ table.stamm { table-layout: fixed; }
 table.stamm th, table.stamm td { padding: 6px 4px; }
 table.stamm th:first-child, table.stamm td:first-child { padding-left: 10px; }
 table.stamm th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-table.stamm input { width: 100%; min-width: 0; min-height: 40px; padding: 6px 7px; font-size: 15px; text-overflow: ellipsis; }
+table.stamm input { width: 100%; min-width: 0; min-height: 40px; height: 40px; padding: 4px 6px; font-size: 13px; text-overflow: ellipsis; }
+table.stamm textarea { display: block; width: 100%; min-width: 0; height: 40px; min-height: 0; padding: 11px 6px 4px; resize: none; overflow: hidden;
+  font-family: inherit; font-size: 12.5px; line-height: 1.25; border: .5px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text);
+  overflow-wrap: anywhere; word-break: break-word; -webkit-hyphens: auto; hyphens: auto; }
+table.stamm textarea.zwei { padding-top: 4px; }
+table.stamm textarea:focus { outline: 3px solid color-mix(in srgb, var(--accent) 40%, transparent); border-color: var(--accent); overflow: auto; }
 table.stamm input[type=number] { -moz-appearance: textfield; text-align: center; }
 table.stamm input::-webkit-outer-spin-button, table.stamm input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 table.stamm td.zahl { text-align: center; font-weight: 600; }
 table.stamm button { min-height: 40px; min-width: 40px; padding: 0; font-size: 17px; width: 100%; }
-@media (max-width: 900px) { table.stamm input { padding: 6px 5px; font-size: 14px; } table.stamm th { font-size: 12px; } }
+@media (max-width: 900px) { table.stamm input { padding: 6px 5px; font-size: 13px; } table.stamm th { font-size: 12px; } }
 @media (max-width: 760px) { table.stamm { min-width: 860px; } }
 
 /* Lieferung (Foto) */
