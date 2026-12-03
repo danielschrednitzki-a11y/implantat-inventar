@@ -780,6 +780,29 @@ async function viewEinstellungen() {
   document.getElementById("demoReset")?.addEventListener("click", async () => { if (await dialog("Demo-Daten zurücksetzen?", { ok: "Zurücksetzen" })) { store.zuruecksetzen(); location.reload(); } });
 }
 
+// ------------------------------------------------------------------ Aktualisierung
+// GitHub Pages lässt Browser Dateien 10 Minuten zwischenspeichern. Die App prüft daher selbst,
+// ob eine neuere Fassung veröffentlicht wurde, und bietet das Neuladen an.
+async function versionPruefen() {
+  if (typeof __BUILD__ === "undefined") return;
+  try {
+    const { build } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
+    if (!build || build === __BUILD__ || document.getElementById("updateHinweis")) return;
+    const d = document.createElement("div");
+    d.id = "updateHinweis";
+    d.className = "banner update";
+    d.innerHTML = `Eine neue Version der App ist verfügbar. <button type="button" class="prominent klein">Jetzt aktualisieren</button>`;
+    d.querySelector("button").onclick = () => {
+      const u = new URL(location.href);
+      u.searchParams.set("v", build); // neue Adresse umgeht den Zwischenspeicher
+      location.replace(u.toString());
+    };
+    document.getElementById("banner").appendChild(d);
+  } catch {}
+}
+setInterval(() => !document.hidden && versionPruefen(), 5 * 60 * 1000);
+document.addEventListener("visibilitychange", () => !document.hidden && versionPruefen());
+
 // ------------------------------------------------------------------ Start
 function benutzerAnzeigen() {
   document.getElementById("benutzerBtn").innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="currentColor"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6" fill="currentColor"/></svg><span>${esc(benutzer() || "Name eingeben")}</span>`;
@@ -808,6 +831,7 @@ document.getElementById("benutzerBtn").onclick = async () => {
   if (ok === false) return viewLogin();
   store.live?.(() => neuZeichnen?.());
   route();
+  versionPruefen();
 })();
 
 // ------------------------------------------------------------------ Anmeldung (Online-Datenbank)
