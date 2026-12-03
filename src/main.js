@@ -2,7 +2,7 @@
 import { ExcelStore, DemoStore, ampel } from "./store.js";
 import { SupabaseStore } from "./supabase-store.js";
 import LAYOUT_SQL from "../supabase/layout.sql";
-import { ladeBild, leseAlleCodes, zaehleKisten, kiZaehlen, zusammenfuehren } from "./scan.js";
+import { ladeBild, leseAlleCodes, zaehleKisten, kiZaehlen, zusammenfuehren, codeSchluessel } from "./scan.js";
 
 const $app = document.getElementById("app");
 const FARBE = { "grün": "gruen", gelb: "gelb", rot: "rot" };
@@ -584,23 +584,38 @@ async function viewFoto(_m, q) {
 
   function zeigeErgebnis(canvas, funde, zeilen, ki, kiFehler) {
     // Vorschau mit Markierung der gelesenen Codes
+    // Vorschau: jeder gelesene Code bekommt die Nummer seiner Zeile in der Liste unten
     const pv = document.createElement("canvas");
     const f = Math.min(1, 1200 / Math.max(canvas.width, canvas.height));
     pv.width = canvas.width * f; pv.height = canvas.height * f;
-    const g = pv.getContext("2d");
-    g.drawImage(canvas, 0, 0, pv.width, pv.height);
-    g.lineWidth = 4;
-    for (const z of funde) {
-      g.strokeStyle = "#1e9e4a";
-      g.beginPath(); g.arc(z.x * f, z.y * f, Math.min(40, Math.max(14, z.r * f * 1.2)), 0, 7); g.stroke();
-    }
+    const zeileVon = (fund) => { const k = codeSchluessel(fund.text); return k ? zeilen.findIndex((z) => z.keys?.includes(k)) : -1; };
+    const zeichneVorschau = () => {
+      const g = pv.getContext("2d");
+      g.drawImage(canvas, 0, 0, pv.width, pv.height);
+      const ign = new Set([...erg.querySelectorAll("tr.ignoriert")].map((tr) => +tr.dataset.i));
+      const rad = Math.max(14, Math.round(Math.max(pv.width, pv.height) / 55));
+      for (const fund of funde) {
+        const i = zeileVon(fund);
+        const x = fund.x * f, y = fund.y * f;
+        const farbe = i < 0 || ign.has(i) ? "#8e8e93" : "#0071e3";
+        g.lineWidth = 3; g.strokeStyle = farbe;
+        g.beginPath(); g.arc(x, y, Math.min(40, Math.max(12, fund.r * f * 1.1)), 0, 7); g.stroke();
+        // Nummern-Plakette oben links am Code
+        const px = x - rad * 1.2, py = y - rad * 1.2;
+        g.fillStyle = farbe; g.beginPath(); g.arc(px, py, rad, 0, 7); g.fill();
+        g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
+        g.fillStyle = "#fff"; g.font = `700 ${Math.round(rad * 1.15)}px -apple-system, "Segoe UI", sans-serif`;
+        g.textAlign = "center"; g.textBaseline = "middle";
+        g.fillText(i < 0 ? "?" : String(i + 1), px, py + 1);
+      }
+    };
     const summeB = zeilen.reduce((n, z) => n + z.barcode, 0);
     const anzIgn = zeilen.filter((z) => z.ignorieren).length;
     const optionen = (z) => `<option value="">＋ Neu anlegen</option><option value="__ign" ${z.ignorieren ? "selected" : ""}>Ignorieren</option>
       <optgroup label="Vorhandener Artikel">` +
       artikel.map((a) => `<option value="${esc(a.ID)}" ${!z.ignorieren && z.artikel?.ID === a.ID ? "selected" : ""}>${esc(a.Hersteller)} ${esc(artName(a))}${a.REF ? " · REF " + esc(a.REF) : ""} · ${esc(a.Schrank)}</option>`).join("") + `</optgroup>`;
     // Spalten wie in den Stammdaten (Breiten in %)
-    const SP = [["Erkannt", 9], ["Zuordnung", 19], ["Hersteller", 10], ["Bezeichnung *", 17], ["Größe", 9], ["REF", 9], ["Kategorie", 11], ["Soll", 6],
+    const SP = [["Erkannt", 11], ["Zuordnung", 19], ["Hersteller", 10], ["Bezeichnung *", 17], ["Größe", 9], ["REF", 9], ["Kategorie", 11], ["Soll", 6],
       [modus === "inventur" ? "Gezählt" : "Menge", 7], ...(modus === "inventur" ? [["Ist bisher", 6]] : [])];
     const summeSp = SP.reduce((n, [, w]) => n + w, 0);
     const FELDER = ["Hersteller", "Bezeichnung", "Größe", "REF", "Kategorie", "Soll"];
@@ -630,8 +645,9 @@ async function viewFoto(_m, q) {
             const fest = !!z.artikel && !z.ignorieren;
             return `
             <tr data-i="${i}" class="${z.ignorieren ? "ignoriert" : ""}">
-              <td class="erkannt">${z.ki !== null ? `<span class="badge ki">KI ${z.ki}</span>` : ""}${z.barcode ? `<span class="badge">Code ${z.barcode}</span>` : ""}
-                ${z.sicherheit && z.sicherheit !== "hoch" ? `<span class="badge neu">unsicher</span>` : ""}</td>
+              <td class="erkannt"><span class="nr" aria-label="Nummer im Foto">${i + 1}</span>${z.ki !== null ? `<span class="badge ki">KI ${z.ki}</span>` : ""}${z.barcode ? `<span class="badge">Code ${z.barcode}</span>` : ""}
+                ${z.sicherheit && z.sicherheit !== "hoch" ? `<span class="badge neu">unsicher</span>` : ""}
+                ${z.keys?.length ? `<div class="codes">${z.keys.map((k) => esc(k.replace(/^REF:/, "REF "))).join("<br>")}</div>` : ""}</td>
               <td><select class="art" aria-label="Zuordnung">${optionen(z)}</select>
                 ${z.artikel && !z.ignorieren && z.artikel.Schrank !== $schrank.value ? `<div class="small" style="color:var(--gelb-text)">liegt in „${esc(z.artikel.Schrank)}“</div>` : ""}</td>
               ${FELDER.map((f) => `<td><input data-f="${f}" value="${esc(w[f])}" title="${esc(w[f])}" ${f === "Soll" ? 'type="number" min="0" inputmode="numeric"' : ""} ${fest || z.ignorieren ? "disabled" : ""}></td>`).join("")}
@@ -647,6 +663,9 @@ async function viewFoto(_m, q) {
         </div>` : ""}
       </div>`;
     document.getElementById("pv").appendChild(pv);
+    pv.title = "Antippen zum Vergrößern";
+    pv.onclick = () => pv.classList.toggle("gross");
+    zeichneVorschau();
     erg.querySelectorAll("tr[data-i]").forEach((tr) => {
       const z = zeilen[+tr.dataset.i];
       const sel = tr.querySelector(".art");
@@ -654,6 +673,7 @@ async function viewFoto(_m, q) {
         const v = sel.value, ign = v === "__ign", a = artikel.find((x) => x.ID === v);
         const w = werte(z, a);
         tr.classList.toggle("ignoriert", ign);
+        zeichneVorschau();
         tr.querySelectorAll("[data-f]").forEach((inp) => { inp.value = w[inp.dataset.f] ?? ""; inp.disabled = ign || !!a; });
         tr.querySelector(".menge").disabled = ign;
       };

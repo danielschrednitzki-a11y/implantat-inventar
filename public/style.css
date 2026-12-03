@@ -255,7 +255,9 @@ table.stamm button { min-height: 40px; min-width: 40px; padding: 0; font-size: 1
 .alert.gelb { background: var(--gelb-bg); color: var(--gelb-text); }
 .alert.gruen { background: var(--gruen-bg); color: var(--gruen-text); }
 .bildwrap { position: relative; display: inline-block; max-width: 100%; }
-.bildwrap canvas { max-width: 100%; max-height: 420px; border-radius: 10px; display: block; }
+.bildwrap canvas { max-width: 100%; max-height: 420px; border-radius: 10px; display: block; cursor: zoom-in; }
+.bildwrap:has(canvas.gross) { flex-basis: 100%; }
+.bildwrap canvas.gross { max-height: none; width: 100%; cursor: zoom-out; }
 table.erg select { width: 100%; min-width: 0; min-height: 40px; padding: 6px 6px; font-size: 15px; }
 table.erg input:disabled { background: transparent; border-color: transparent; color: var(--text); opacity: 1; -webkit-text-fill-color: var(--text); }
 table.erg tr.ignoriert td:not(:nth-child(2)) { opacity: .45; }
@@ -331,3 +333,9 @@ body.kiosk nav, body.kiosk #benutzerBtn { display: none; }
   .aktionsleiste button.bordered, .aktionsleiste button.prominent { padding: 0 14px; }
   .kachelraster { grid-template-columns: repeat(var(--spalten), 130px); }
 }
+
+/* Nummern Foto <-> Liste */
+table.erg .nr { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 6px; margin: 0 4px 3px 0;
+  border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; font-size: 13px; }
+table.erg tr.ignoriert .nr { background: #8e8e93; }
+table.erg .codes { font: 11px/1.35 ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }

@@ -74,6 +74,12 @@ export async function leseAlleCodes(canvas, fortschritt = () => {}) {
   return funde;
 }
 
+// Schlüssel eines gelesenen Codes (wie in zaehleKisten), null wenn ohne GTIN/REF
+export function codeSchluessel(text) {
+  const d = parseCode(text);
+  return d?.gtin ? normGtin(d.gtin) : d?.ref ? "REF:" + d.ref : null;
+}
+
 // Funde -> Kisten. Trägt eine Kiste DataMatrix UND GS1-128, zählt nur die DataMatrix.
 export function zaehleKisten(funde) {
   const geparst = funde.map((f) => ({ ...f, d: parseCode(f.text) })).filter((f) => f.d?.gtin || f.d?.ref);
