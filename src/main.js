@@ -1,6 +1,7 @@
 // Implantat-Inventar – Oberfläche (läuft komplett im Browser; Daten in Supabase, alternativ Excel/Demo)
 import { ExcelStore, DemoStore, ampel } from "./store.js";
 import { SupabaseStore } from "./supabase-store.js";
+import LAYOUT_SQL from "../supabase/layout.sql";
 import { ladeBild, leseAlleCodes, zaehleKisten, kiZaehlen, zusammenfuehren } from "./scan.js";
 
 const $app = document.getElementById("app");
@@ -104,6 +105,11 @@ let ziehtGerade = false;
 const ANSICHTEN = { liste: "Liste", schraenke: "Schränke", kacheln: "Kacheln" };
 const KACHEL_SPALTEN = 6;
 const sortFach = (a, b) => (a.Fach ?? 1e9) - (b.Fach ?? 1e9);
+// Link zum SQL Editor des eigenen Supabase-Projekts (Projektkennung aus der URL)
+const sqlEditorLink = () => {
+  const ref = (CFG.supabaseUrl || "").match(/^https:\/\/([a-z0-9]+)\.supabase\.co/)?.[1];
+  return ref ? `https://supabase.com/dashboard/project/${ref}/sql/new` : "https://supabase.com/dashboard";
+};
 const statusText = (a) => `${TEXT[a.Status]}, ${a.Ist} von ${a.Soll}`;
 
 async function viewUebersicht(m, q) {
@@ -242,8 +248,16 @@ async function viewUebersicht(m, q) {
     if ($b) { $b.hidden = a === "liste"; $b.textContent = bearbeiten ? "Fertig" : "Bearbeiten"; $b.className = bearbeiten ? "prominent klein" : "plain"; }
     document.getElementById("hinweis").innerHTML = bearbeiten
       ? `<div class="hinweis">${a === "schraenke" ? "Schubkästen ziehen, um sie zu ordnen oder in einen anderen Schrank zu verschieben. Antippen öffnet „Verschieben nach …“." : "Kacheln auf eine freie Stelle ziehen. Auf einer belegten Stelle tauschen die Kacheln den Platz."}
-         ${store.layoutFehlt ? `<br><b>Hinweis:</b> Zum Speichern der Anordnung muss einmalig <code>supabase/layout.sql</code> im Supabase SQL Editor ausgeführt werden.` : ""}</div>`
+         </div>${store.layoutFehlt ? `<div class="hinweis einrichten"><b>Einmalige Einrichtung nötig:</b> Damit die Anordnung gespeichert werden kann, braucht die Datenbank drei zusätzliche Spalten.
+           <ol><li><button type="button" class="bordered klein" id="sqlKopieren">SQL-Befehl kopieren</button></li>
+           <li><a href="${esc(sqlEditorLink())}" target="_blank" rel="noopener">Supabase SQL Editor öffnen</a> (mit dem Supabase-Konto anmelden)</li>
+           <li>Einfügen (Strg+V) und unten rechts <b>Run</b> klicken – „Success. No rows returned“ ist richtig.</li>
+           <li>Diese Seite neu laden.</li></ol></div>` : ""}`
       : !artikel.length ? `<div class="card">Noch keine Artikel. Unter <a href="#/stammdaten">Stammdaten</a> anlegen bzw. eine Liste importieren – oder über <a href="#/foto?modus=eingang">Lieferung</a> per Foto aufnehmen.</div>` : "";
+    document.getElementById("sqlKopieren")?.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(LAYOUT_SQL); toast("SQL-Befehl kopiert"); }
+      catch { await dialog("Bitte manuell kopieren\nInhalt der Datei supabase/layout.sql aus dem Repository."); }
+    });
     $inhalt.innerHTML = a === "schraenke" ? zeichneSchraenke(liste) : a === "kacheln" ? zeichneKacheln(liste) : zeichneListe(liste);
     leiste();
   };

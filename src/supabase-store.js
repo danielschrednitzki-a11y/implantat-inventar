@@ -103,7 +103,7 @@ export class SupabaseStore {
 
   // Anordnung speichern: [{ID, Schrank?, Fach?, KachelX?, KachelY?}]
   async layoutSpeichern(liste) {
-    if (this.layoutFehlt) throw new Error("Anordnung kann noch nicht gespeichert werden: bitte supabase/layout.sql im SQL Editor ausführen.");
+    if (this.layoutFehlt) throw new Error("Anordnung noch nicht speicherbar – bitte die einmalige Einrichtung oben durchführen.");
     const map = { Schrank: "schrank", Fach: "fach", KachelX: "kachel_x", KachelY: "kachel_y" };
     const res = await Promise.all(liste.map((l) => {
       const o = {};

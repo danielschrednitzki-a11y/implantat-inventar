@@ -16,6 +16,7 @@ cpSync("vorlage/Implantat-Inventar.xlsx", `${out}/Implantat-Inventar-Vorlage.xls
 
 await esbuild.build({
   entryPoints: ["src/main.js"],
+  loader: { ".sql": "text" },
   bundle: true,
   format: "esm",
   target: ["safari15", "chrome100"],

@@ -134,6 +134,8 @@ label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px
 .suche { width: 240px; min-height: 36px; padding: 6px 12px 6px 34px; border: 0; background: var(--fill)
   url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.6' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") no-repeat 11px 50%; }
 .hinweis { background: var(--card); border-radius: var(--radius); padding: 12px 16px; margin-bottom: 14px; font-size: 15px; color: var(--muted); }
+.hinweis.einrichten { color: var(--text); border: 1.5px solid var(--gelb); }
+.hinweis.einrichten ol { margin: 8px 0 0; padding-left: 22px; line-height: 1.9; }
 .leer { padding: 30px; text-align: center; color: var(--muted); }
 .leer.klein { padding: 14px; font-size: 13px; }
 
