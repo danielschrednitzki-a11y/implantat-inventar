@@ -788,8 +788,11 @@ async function viewStammdaten(_m, q) {
   const schraenke = schraenkeAus(alle);
   const filter = q.get("schrank") ?? (schraenke[0] || "");
   const liste = filter === "*" ? alle : alle.filter((a) => a.Schrank === filter);
-  const F = [["Schrank", 150], ["Kategorie", 170], ["Hersteller", 120], ["Bezeichnung", 180], ["Größe", 110], ["REF", 110], ["GTIN", 150], ["Soll", 70], ["Mindest", 80]];
-  const zelle = (a, [f, w]) => `<td><input data-f="${f}" value="${esc(a[f])}" style="width:${w}px" ${f === "Soll" || f === "Mindest" ? 'type="number" min="0" inputmode="numeric"' : ""}></td>`;
+  // Spaltenbreiten in % (Rest: feste Spalten für Ampel, Ist, Aktion) – passt ohne horizontales Scrollen
+  // Schrank-Spalte nur bei „Alle Schränke“ (sonst steht überall derselbe Wert)
+  const F = [["Schrank", 11], ["Kategorie", 13], ["Hersteller", 10], ["Bezeichnung", 17], ["Größe", 9], ["REF", 8], ["GTIN", 13], ["Soll", 5], ["Mindest", 5]]
+    .filter(([f]) => f !== "Schrank" || filter === "*");
+  const zelle = (a, [f]) => `<td><input data-f="${f}" value="${esc(a[f])}" title="${esc(a[f])}" ${f === "Soll" || f === "Mindest" ? 'type="number" min="0" inputmode="numeric"' : ""}></td>`;
   $app.innerHTML = `
     <h1>Stammdaten</h1>
     <div class="row" style="margin-bottom:12px">
@@ -797,14 +800,15 @@ async function viewStammdaten(_m, q) {
       <button class="ghost" id="exp">Liste exportieren (CSV)</button>
       <label class="btn ghost" for="imp">Liste importieren (CSV)</label><input type="file" id="imp" accept=".csv,text/csv" hidden>
     </div>
-    <p class="muted small">Soll = Zielmenge im Schrank · Mindest = darunter wird die Ampel rot. Änderungen werden beim Verlassen eines Feldes gespeichert.
+    <p class="muted small">Soll = Zielmenge im Schrank · Mindest = darunter wird die Ampel rot. Änderungen werden beim Verlassen eines Feldes gespeichert. Neue Artikel in der letzten Zeile eintragen und ＋ tippen.
       Import: CSV aus Excel mit Spalten Schrank; Kategorie; Hersteller; Bezeichnung; Größe; REF; GTIN; Soll; Mindest (optional „Ist“ als Anfangsbestand).</p>
-    <div class="tablewrap"><table>
-      <tr><th></th>${F.map(([f]) => `<th>${f}</th>`).join("")}<th>Ist</th><th></th></tr>
+    <div class="tablewrap"><table class="stamm">
+      <colgroup><col style="width:30px">${F.map(([, w]) => `<col style="width:${(w * 100 / F.reduce((n, [, x]) => n + x, 0)).toFixed(2)}%">`).join("")}<col style="width:40px"><col style="width:52px"></colgroup>
+      <tr><th></th>${F.map(([f]) => `<th>${f === "Mindest" ? "Mind." : f}</th>`).join("")}<th>Ist</th><th></th></tr>
       ${liste.map((a) => `<tr data-id="${esc(a.ID)}"><td><span class="dot ${FARBE[a.Status]}"></span></td>${F.map((f) => zelle(a, f)).join("")}<td class="zahl">${a.Ist}</td>
-        <td><button class="ghost" data-weg title="Artikel ausblenden">✕</button></td></tr>`).join("")}
-      <tr id="neu"><td></td>${F.map(([f, w]) => `<td><input data-f="${f}" style="width:${w}px" placeholder="${f}" value="${f === "Schrank" && filter !== "*" ? esc(filter) : f === "Mindest" ? 1 : ""}" ${f === "Soll" || f === "Mindest" ? 'type="number" min="0"' : ""}></td>`).join("")}
-        <td></td><td><button id="add">Anlegen</button></td></tr>
+        <td><button class="ghost" data-weg title="Artikel ausblenden" aria-label="Artikel ausblenden">✕</button></td></tr>`).join("")}
+      <tr id="neu"><td></td>${F.map(([f]) => `<td><input data-f="${f}" placeholder="${f}" value="${f === "Schrank" && filter !== "*" ? esc(filter) : f === "Mindest" ? 1 : ""}" ${f === "Soll" || f === "Mindest" ? 'type="number" min="0"' : ""}></td>`).join("")}
+        <td></td><td><button id="add" title="Artikel anlegen" aria-label="Artikel anlegen">＋</button></td></tr>
     </table></div>`;
   const neu = (s) => (location.hash = "#/stammdaten?schrank=" + encodeURIComponent(s));
   document.getElementById("sFilter").onchange = (e) => neu(e.target.value);
@@ -819,6 +823,7 @@ async function viewStammdaten(_m, q) {
   }));
   document.getElementById("add").onclick = async () => {
     const w = Object.fromEntries([...document.querySelectorAll("#neu [data-f]")].map((i) => [i.dataset.f, i.value.trim()]));
+    if (!w.Schrank && filter !== "*") w.Schrank = filter;
     if (!w.Schrank || !w.Bezeichnung) return toast("Schrank und Bezeichnung angeben", true);
     try { await store.neuerArtikel(w); toast("Artikel angelegt"); if (filter === w.Schrank) viewStammdaten(_m, q); else neu(w.Schrank); }
     catch (e) { toast(e.message, true); }
