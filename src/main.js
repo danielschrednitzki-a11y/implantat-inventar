@@ -113,6 +113,9 @@ const autoRefresh = (fn, sek) => {
 const auswahl = new Set();
 let bearbeiten = false;
 let ziehtGerade = false;
+// Letzte Entnahme (Herausnehmen) – bleibt 10 Minuten widerrufbar, auch nach Ansichtswechsel
+let letzteEntnahme = null;
+const WIDERRUF_MS = 10 * 60 * 1000;
 const ANSICHTEN = { liste: "Liste", schraenke: "Schränke", kacheln: "Kacheln" };
 const KACHEL_SPALTEN = 6;
 const sortFach = (a, b) => (a.Fach ?? 1e9) - (b.Fach ?? 1e9);
@@ -150,6 +153,7 @@ async function viewUebersicht(m, q) {
     <div id="inhalt"></div>
     <div class="aktionsleiste" id="leiste" role="toolbar" aria-label="Markierte Artikel">
       <button type="button" class="plain klein" id="aufheben">Auswahl aufheben</button>
+      <button type="button" class="bordered klein" id="widerruf" hidden title="Letzte Entnahme widerrufen" aria-label="Letzte Entnahme widerrufen"><span aria-hidden="true">↶</span><span class="wtext"> Widerrufen</span></button>
       <span id="anzahl" class="anzahl" aria-live="polite"></span>
       <button type="button" class="bordered" id="hinein">Hineinlegen</button>
       <button type="button" class="prominent" id="heraus">Herausnehmen</button>
@@ -276,9 +280,11 @@ async function viewUebersicht(m, q) {
     const n = auswahl.size;
     document.getElementById("leiste").classList.toggle("versteckt", bearbeiten);
     document.getElementById("anzahl").textContent = n ? `${n} markiert` : "Artikel antippen zum Markieren";
+    document.getElementById("anzahl").classList.toggle("leer", !n);
     document.getElementById("heraus").disabled = !n;
     document.getElementById("hinein").disabled = !n;
     document.getElementById("aufheben").hidden = !n;
+    document.getElementById("widerruf").hidden = !(letzteEntnahme && Date.now() - letzteEntnahme.zeit < WIDERRUF_MS);
   };
   const laden = async () => {
     if (ziehtGerade) return;
@@ -320,17 +326,24 @@ async function viewUebersicht(m, q) {
       auswahl.clear();
       await laden();
       const stueck = buchungen.reduce((n, b) => n - b.Menge, 0);
-      toast(`${stueck} Stück herausgenommen (${buchungen.length} Artikel)`, false, {
-        text: "Widerrufen",
-        fn: async () => {
-          try {
-            await store.buchen(buchungen.map((b) => ({ ArtikelID: b.ArtikelID, Menge: -b.Menge, Art: "Korrektur", Info: "Entnahme widerrufen" })));
-            await laden(); toast("Entnahme widerrufen");
-          } catch (e) { toast(e.message, true); }
-        },
-      });
+      letzteEntnahme = { buchungen, zeit: Date.now(), namen: buchungen.map((b) => { const a = artikel.find((x) => x.ID === b.ArtikelID); return `${-b.Menge} × ${a ? artName(a) : b.ArtikelID}`; }) };
+      leiste();
+      toast(`${stueck} Stück herausgenommen (${buchungen.length} Artikel)`, false, { text: "Widerrufen", fn: () => widerrufen(false) });
     } catch (e) { toast(e.message, true); }
   };
+  // Entnahme zurückbuchen (Korrekturbuchung, Protokoll bleibt vollständig)
+  const widerrufen = async (fragen = true) => {
+    const l = letzteEntnahme;
+    if (!l) return;
+    if (fragen && !(await dialog("Letzte Entnahme widerrufen?\nDiese Artikel werden wieder dem Bestand zugebucht:", { liste: l.namen, ok: "Widerrufen" }))) return;
+    try {
+      await store.buchen(l.buchungen.map((b) => ({ ArtikelID: b.ArtikelID, Menge: -b.Menge, Art: "Korrektur", Info: "Entnahme widerrufen" })));
+      letzteEntnahme = null;
+      await laden();
+      toast("Entnahme widerrufen");
+    } catch (e) { toast(e.message, true); }
+  };
+  document.getElementById("widerruf").onclick = () => widerrufen(true);
   document.getElementById("hinein").onclick = async () => {
     const liste = markierte();
     const mengen = await dialog("Haben Sie wirklich diese Artikel hineingelegt?\nBitte die Anzahl je Artikel prüfen.", {

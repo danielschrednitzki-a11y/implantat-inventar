@@ -221,6 +221,7 @@ label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px
 .aktionsleiste .anzahl { font-size: 15px; color: var(--muted); padding: 0 6px; white-space: nowrap; }
 .aktionsleiste button.bordered, .aktionsleiste button.prominent { min-height: 50px; border-radius: 999px; padding: 0 22px; }
 .aktionsleiste button.klein { font-size: 15px; }
+.aktionsleiste #widerruf { min-height: 50px; border-radius: 999px; padding: 0 16px; }
 
 /* ---------------------------------------------------------------- Tabellen (Protokoll, Stammdaten, Lieferung) */
 table { width: 100%; border-collapse: collapse; background: var(--card); }
@@ -319,6 +320,9 @@ body.kiosk nav, body.kiosk #benutzerBtn { display: none; }
   .aktionsleiste .anzahl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; padding: 0 0 0 8px; }
   .aktionsleiste button.bordered, .aktionsleiste button.prominent { font-size: 15px; min-height: 46px; }
   .aktionsleiste #aufheben { display: none; }
+  .aktionsleiste #widerruf:not([hidden]) ~ .anzahl.leer { visibility: hidden; flex: 1; width: 0; padding: 0; }
+  .aktionsleiste #widerruf { padding: 0; min-width: 46px; min-height: 46px; border-radius: 999px; font-size: 20px; }
+  .aktionsleiste #widerruf .wtext { display: none; }
   .aktionsleiste button.bordered, .aktionsleiste button.prominent { padding: 0 14px; }
   .kachelraster { grid-template-columns: repeat(var(--spalten), 130px); }
 }
